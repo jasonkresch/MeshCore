@@ -4,6 +4,9 @@
 #include "V2Frame.h"
 #include "V2Replay.h"
 
+#define V2_CONFIRMS_NOTHING   0xFFFFFFFF    // in a route return that does not answer a message.  Never used as a counter
+#define V2_REPLY_DELAY        200           // millis
+
 #define V2_FLAG_USED   0x01   // has sent us a valid version 2 packet
 
 /**

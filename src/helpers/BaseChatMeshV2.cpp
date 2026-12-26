@@ -11,9 +11,7 @@
 #include <helpers/BaseChatMesh.h>
 #include <helpers/UTF8Helpers.h>
 
-#define V2_CONFIRMS_NOTHING   0xFFFFFFFF    // in a route return that does not answer a message.  Never used as a counter
 #define V2_MAX_BACK           15            // furthest that a repeat can point back to the first attempt
-#define V2_REPLY_DELAY        200
 
 bool BaseChatMesh::usesV2(const ContactInfo& contact) const {
   return isV2Enabled() && contact.type == ADV_TYPE_CHAT && ((contact.v2.caps & ADV_CAP_V2_IN_V1) || contact.v2.isUsed());
@@ -143,13 +141,14 @@ void BaseChatMesh::sendV2Receipt(const ContactInfo& to, uint32_t counter) {
   }
 }
 
-// Tells a contact the route by which it can reach us.  'confirms' is the counter of the message that this answers.
+// Tells a contact the route by which it can reach us, or with OUT_PATH_UNKNOWN to keep the one that it has.  'confirms' is the counter
+// of the message that this answers.
 void BaseChatMesh::sendV2Route(ContactInfo& to, const uint8_t* path, uint8_t path_len, uint32_t confirms, bool as_flood, uint32_t delay_millis) {
   uint8_t plain[1 + 1 + MAX_PATH_SIZE + 1 + 4];
   int len = 0;
   plain[len++] = mcv2::firstByte(mcv2::ROUTES);
   plain[len++] = path_len;                                    // as in the packet header: size and number of the IDs
-  len += mesh::Packet::writePath(&plain[len], path, path_len);
+  if (path_len != OUT_PATH_UNKNOWN) len += mesh::Packet::writePath(&plain[len], path, path_len);
   plain[len++] = 0;                                           // no backup route
   memcpy(&plain[len], &confirms, 4); len += 4;
 
@@ -260,18 +259,21 @@ void BaseChatMesh::onV2Opened(ContactInfo& from, mesh::Packet* packet, mcv2::Kin
     } else {
       sendV2Receipt(from, counter);
     }
-  } else if (kind == mcv2::ROUTE && content == mcv2::ROUTES && len >= 2 && mesh::Packet::isValidPathLen(text[1])) {
+  } else if (kind == mcv2::ROUTE && content == mcv2::ROUTES && len >= 2 && (text[1] == OUT_PATH_UNKNOWN || mesh::Packet::isValidPathLen(text[1]))) {
     uint8_t path_len = text[1];
-    int path_bytes = (path_len & 63) * ((path_len >> 6) + 1);
-    int next = 2 + path_bytes;                                                  // backup route, not used yet
+    int next = 2;
+    if (path_len != OUT_PATH_UNKNOWN) next += (path_len & 63) * ((path_len >> 6) + 1);
+    // then the backup route, not used yet
     if (next >= len || !mesh::Packet::isValidPathLen(text[next])) return;
     next += 1 + (text[next] & 63) * ((text[next] >> 6) + 1);
     if (next + 4 > len) return;
     uint32_t confirms;
     memcpy(&confirms, &text[next], 4);
 
-    from.out_path_len = mesh::Packet::copyPath(from.out_path, &text[2], path_len);
-    onContactPathUpdated(from);
+    if (path_len != OUT_PATH_UNKNOWN) {
+      from.out_path_len = mesh::Packet::copyPath(from.out_path, &text[2], path_len);
+      onContactPathUpdated(from);
+    }
     if (confirms != V2_CONFIRMS_NOTHING) confirmV2(from, confirms);
     if (packet->isRouteFlood()) {     // tell it the way to us in return
       sendV2Route(from, packet->path, packet->path_len, V2_CONFIRMS_NOTHING, false, 500);
