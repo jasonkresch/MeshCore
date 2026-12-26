@@ -13,6 +13,24 @@
 
 #define V2_MAX_BACK           15            // furthest that a repeat can point back to the first attempt
 
+// The cryptography needs a lot of stack, and the main task of nRF52 boards has only 4 KB.  In functions of their own, which must not be
+// inlined, these give it back before anything else is called.
+#define V2_OWN_FRAME   __attribute__((noinline))
+
+static V2_OWN_FRAME int openV2(const uint8_t* secret, const uint8_t* sender, const uint8_t* recipient, mcv2::Kind kind,
+                               const uint8_t* fixed, size_t len, uint32_t& counter, uint8_t* text) {
+  mcv2::Keys keys;
+  mcv2::messageKeys(keys, secret, sender, recipient);
+  return mcv2::open(keys, kind, fixed, len, counter, text);
+}
+
+// 'sender' and 'recipient' are those of the message that is confirmed
+static V2_OWN_FRAME void makeV2Receipt(const uint8_t* secret, const uint8_t* sender, const uint8_t* recipient, uint32_t counter, uint8_t* dest) {
+  mcv2::Keys keys;
+  mcv2::messageKeys(keys, secret, sender, recipient);
+  mcv2::receipt(keys, counter, dest);
+}
+
 bool BaseChatMesh::usesV2(const ContactInfo& contact) const {
   return isV2Enabled() && contact.type == ADV_TYPE_CHAT && ((contact.v2.caps & ADV_CAP_V2_IN_V1) || contact.v2.isUsed());
 }
@@ -96,10 +114,8 @@ int BaseChatMesh::sendV2Message(ContactInfo& to, uint32_t timestamp, uint8_t att
   if (pkt == NULL) return MSG_SEND_FAILED;
 
   // The app knows a message by 4 bytes that it expects in the confirmation.  Use the receipt's tag, which nobody can predict.
-  mcv2::Keys keys;
   uint8_t receipt[mcv2::RECEIPT_SIZE];
-  mcv2::messageKeys(keys, to.getSharedSecret(self_id), self_id.pub_key, to.id.pub_key);
-  mcv2::receipt(keys, counter, receipt);
+  makeV2Receipt(to.getSharedSecret(self_id), self_id.pub_key, to.id.pub_key, counter, receipt);
   memcpy(&expected_ack, &receipt[4], 4);
   if (expected_ack == 0) expected_ack = 1;    // 0 means "none" to the app
 
@@ -127,10 +143,8 @@ void BaseChatMesh::sendV2Receipt(const ContactInfo& to, uint32_t counter) {
   mesh::Packet* pkt = obtainNewPacket();
   if (pkt == NULL) return;
 
-  mcv2::Keys keys;    // those of the direction in which the message came
   uint8_t receipt[mcv2::RECEIPT_SIZE];
-  mcv2::messageKeys(keys, to.getSharedSecret(self_id), to.id.pub_key, self_id.pub_key);
-  mcv2::receipt(keys, counter, receipt);
+  makeV2Receipt(to.getSharedSecret(self_id), to.id.pub_key, self_id.pub_key, counter, receipt);
   pkt->header = PAYLOAD_TYPE_GRP_DATA << PH_TYPE_SHIFT;
   pkt->payload_len = mcv2::wrapCarrier(mcv2::RECEIPT, receipt, sizeof(receipt), pkt->payload);
 
@@ -188,10 +202,8 @@ bool BaseChatMesh::onV2Receipt(mesh::Packet* packet, const uint8_t* receipt) {
     ContactInfo* from = lookupContactByPubKey(p.contact, sizeof(p.contact));
     if (from == NULL) continue;
 
-    mcv2::Keys keys;
     uint8_t expected[mcv2::RECEIPT_SIZE];
-    mcv2::messageKeys(keys, from->getSharedSecret(self_id), self_id.pub_key, from->id.pub_key);
-    mcv2::receipt(keys, counter, expected);
+    makeV2Receipt(from->getSharedSecret(self_id), self_id.pub_key, from->id.pub_key, counter, expected);
     if (!mcv2::detail::sameBytes(expected, receipt, sizeof(expected))) continue;
 
     confirmV2(*from, counter);
@@ -215,11 +227,9 @@ bool BaseChatMesh::onV2CarrierRecv(mesh::Packet* packet, mcv2::Kind kind, const 
     ContactInfo& from = contacts[i];
     if (from.isEmptySlot() || memcmp(&fixed[2], from.id.pub_key, 2) != 0) continue;
 
-    mcv2::Keys keys;
     uint32_t counter;
     uint8_t text[mcv2::MAX_TEXT + 1];
-    mcv2::messageKeys(keys, from.getSharedSecret(self_id), from.id.pub_key, self_id.pub_key);
-    int text_len = mcv2::open(keys, kind, fixed, len, counter, text);
+    int text_len = openV2(from.getSharedSecret(self_id), from.id.pub_key, self_id.pub_key, kind, fixed, len, counter, text);
     if (text_len > 0) {
       text[text_len] = 0;
       onV2Opened(from, packet, kind, counter, text, text_len);
