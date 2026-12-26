@@ -271,7 +271,7 @@ void BaseChatMesh::onPeerDataRecv(mesh::Packet* packet, uint8_t type, int sender
       if (packet->isRouteFlood()) {
         sendV2Route(from, packet->path, packet->path_len, V2_CONFIRMS_NOTHING, true, V2_REPLY_DELAY);
       } else {
-        sendV2Route(from, NULL, OUT_PATH_UNKNOWN, V2_CONFIRMS_NOTHING, from.out_path_len == OUT_PATH_UNKNOWN, V2_REPLY_DELAY);
+        sendV2Route(from, NULL, OUT_PATH_UNKNOWN, V2_CONFIRMS_NOTHING, false, V2_REPLY_DELAY);
       }
   #endif
     } else if (flags == TXT_TYPE_PLAIN) {
