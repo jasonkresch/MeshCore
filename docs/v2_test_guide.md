@@ -4,6 +4,8 @@ This branch is an experiment for the [MeshCore version 2 proposal](https://githu
 
 > **Do not rely on the encryption yet.** Nobody has reviewed it, and it has been tested on a PC much more than on radios.
 
+> **Do not put the repeater build on a network that people use.** Simulations of [networks shaped like real ones](https://github.com/jasonkresch/meshcore-v2-proposal/blob/main/docs/real-networks.md) show that a well-connected repeater with this build leaves out relays that small repeaters around it need, and that it waits too long. `set relay.cancel off` prevents the first, but not the second. The rule will be replaced. On a separate frequency, with a few radios of your own, neither matters.
+
 What it adds to MeshCore 1.19 (`dev` of 26 December 2026):
 
 | | Where | What you should notice |
