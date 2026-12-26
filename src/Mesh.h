@@ -25,6 +25,7 @@ public:
  *     and provides virtual methods for sub-classes on handling incoming, and also preparing outbound Packets.
 */
 class Mesh : public Dispatcher {
+  void cancelRedundantRelay(const Packet* pkt);
   RTCClock* _rtc;
   RNG* _rng;
   MeshTables* _tables;
@@ -71,6 +72,12 @@ protected:
    * \returns  number of extra (Direct) ACK transmissions wanted.
    */
   virtual uint8_t getExtraAckTransmitCount() const;
+
+  /**
+   * \returns  number of further copies of a flood to hear, while our own relay of it is still queued,
+   *           before that relay is dropped as redundant.  0 = never drop.
+   */
+  virtual uint8_t getRelayCancelCopies() const { return 0; }
 
   /**
    * \brief  Perform search of local DB of peers/contacts.

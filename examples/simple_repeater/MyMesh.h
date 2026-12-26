@@ -144,6 +144,10 @@ protected:
   int calcRxDelay(float score, uint32_t air_time) const override;
 
   uint32_t getRetransmitDelay(const mesh::Packet* packet) override;
+#if defined(ADAPTIVE_RELAY) && MAX_NEIGHBOURS
+  int countRecentNeighbours() const;
+  uint8_t getRelayCancelCopies() const override { return mesh::relayCancelCopies(countRecentNeighbours()); }
+#endif
   uint32_t getDirectRetransmitDelay(const mesh::Packet* packet) override;
 
   int getInterferenceThreshold() const override {
