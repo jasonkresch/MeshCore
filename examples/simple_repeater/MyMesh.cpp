@@ -705,8 +705,27 @@ int MyMesh::calcRxDelay(float score, uint32_t air_time) const {
 
 uint32_t MyMesh::getRetransmitDelay(const mesh::Packet *packet) {
   uint32_t t = (_radio->getEstAirtimeFor(packet->getPathByteLen() + packet->payload_len + 2) * _prefs.tx_delay_factor);
+#if defined(ADAPTIVE_RELAY) && MAX_NEIGHBOURS
+  uint32_t airtime = _radio->getEstAirtimeFor(packet->getRawLength());
+  return getRNG()->nextInt(0, mesh::relayWindow(5*t, airtime, countRecentNeighbours()) + 1);
+#else
   return getRNG()->nextInt(0, 5*t + 1);
+#endif
 }
+
+#if defined(ADAPTIVE_RELAY) && MAX_NEIGHBOURS
+// Repeaters heard directly in the past 3 days, which spans at least one of their adverts at the default interval of 47 hours.
+// Zero after a restart, so that the node behaves as it does today until it knows its surroundings.
+int MyMesh::countRecentNeighbours() const {
+  uint32_t now = rtc_clock.getCurrentTime();
+  int n = 0;
+  for (int i = 0; i < MAX_NEIGHBOURS; i++) {
+    uint32_t heard = neighbours[i].heard_timestamp;
+    if (heard != 0 && now - heard < 3*24*60*60) n++;
+  }
+  return n;
+}
+#endif
 uint32_t MyMesh::getDirectRetransmitDelay(const mesh::Packet *packet) {
   uint32_t t = (_radio->getEstAirtimeFor(packet->getPathByteLen() + packet->payload_len + 2) * _prefs.direct_tx_delay_factor);
   return getRNG()->nextInt(0, 5*t + 1);

@@ -222,6 +222,7 @@ DispatcherAction Mesh::onRecvPacket(Packet* pkt) {
 
 direct_path_done:
   if (pkt->isRouteFlood() && filterRecvFloodPacket(pkt)) return ACTION_RELEASE;
+  if (pkt->isRouteFlood()) cancelRedundantRelay(pkt);
 
   DispatcherAction action = ACTION_RELEASE;
 
@@ -453,6 +454,26 @@ direct_path_done:
       break;
   }
   return action;
+}
+
+// Counts copies of a flood that we are still waiting to relay.  After a few, everybody in our range has probably heard it
+// from someone else.  Works before the duplicate check, which would discard these copies.
+void Mesh::cancelRedundantRelay(const Packet* pkt) {
+  uint8_t limit = getRelayCancelCopies();
+  if (limit == 0) return;
+
+  for (int i = 0; i < _mgr->getOutboundTotal(); i++) {
+    Packet* q = _mgr->getOutboundByIdx(i);
+    if (!q->isRouteFlood() || q->getPathHashCount() == 0) continue;   // direct, or sent by this node
+    if (q->getPayloadType() != pkt->getPayloadType() || q->payload_len != pkt->payload_len
+      || memcmp(q->payload, pkt->payload, pkt->payload_len) != 0) continue;
+
+    if (++q->_copies >= limit) {
+      _mgr->removeOutboundByIdx(i);
+      releasePacket(q);
+    }
+    return;
+  }
 }
 
 void Mesh::removeSelfFromPath(Packet* pkt) {

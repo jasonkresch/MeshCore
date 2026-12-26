@@ -58,6 +58,7 @@ public:
   bool final_hop_ack_resend;  // runtime-only: set when this node forwards the final relay hop
                               // of an ACK-producing direct packet (e.g. TXT_MSG). Allows exactly
                               // one ACK-cancellable resend from resendPacket(); not wire-serialized.
+  uint8_t _copies;   // further copies heard while this relay waits in the send queue
 
   /**
    * \brief calculate the hash of payload + type (and path_len for TRACE) and cache it.

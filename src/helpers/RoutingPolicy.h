@@ -23,6 +23,25 @@ inline bool isFloodHopLimitExceeded(const Packet* packet, uint8_t flood_max,
 }
 
 /**
+ * \param  num_neighbours  repeaters recently heard directly
+ * \returns  copies of a flood to hear before dropping our own queued relay (0 = always relay).
+ *           Nodes with few neighbours may be the only link, so they always relay.
+ */
+inline uint8_t relayCancelCopies(int num_neighbours) {
+  if (num_neighbours <= 5) return 0;
+  return num_neighbours <= 10 ? 3 : 2;
+}
+
+/**
+ * \param  window  the fixed relay window (millis), as set by txdelay
+ * \returns  the window to use, widened so that neighbours have time to hear each other
+ */
+inline uint32_t relayWindow(uint32_t window, uint32_t airtime, int num_neighbours) {
+  uint32_t scaled = airtime * 6 * num_neighbours / 10;
+  return scaled > window ? scaled : window;
+}
+
+/**
  * \brief  How a server routes a reply back to the requesting client.
  */
 enum ReplyRoute : uint8_t {
