@@ -23,7 +23,7 @@
       if ((f[0] & 7) === dev.expects) {
         dev.expects = (dev.expects + 1) % 8;
         if (f[4] === 4) for (const b of f.slice(8, -2)) dev.image.push(b);
-        if (f[4] === 5) realTimeout(() => { dev.mode = "app"; drop(); }, 80);
+        if (f[4] === 5 && !dev.stuck) realTimeout(() => { dev.mode = "app"; drop(); }, 80);
       }
       if (dev.image.length > dev.stopAt) { drop(); return; }
       const h = dev.expects << 3; const a = [0xc0, h, 0, 0, -h & 0xff, 0xc0];

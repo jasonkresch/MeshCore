@@ -198,8 +198,9 @@ async function flash() {
     } finally { clearInterval(ticking); }
 
     say("Written. The device is installing it, which can take half a minute. Don't unplug it yet.");
-    await Promise.race([link.gone, sleep(40000)]);      // it drops off USB when it restarts
-    say(`Done. The device restarts as a ${chosen.role}. Now set it up below.`);
+    const restarted = await Promise.race([link.gone.then(() => true), sleep(40000)]);      // it drops off USB when it restarts
+    if (restarted) say(`Done. The device restarts as a ${chosen.role}. Now set it up below.`);
+    else say("Everything was sent, but the device has not restarted. Press Reset once. If it does not start, its bootloader refused the firmware: see the test guide, under Installing by hand.", true);
   } catch (error) {
     if (!(error instanceof DfuError)) console.error(error);
     say(`${error instanceof DfuError ? error.message : "Something went wrong: " + error.message} Press Reset twice on the device, then flash again.`, true);
