@@ -12,16 +12,25 @@
 //FUTURE: 5..15
 
 #define ADV_LATLON_MASK       0x10
-#define ADV_FEAT1_MASK        0x20   // FUTURE
+#define ADV_FEAT1_MASK        0x20   // ADV_CAP_* bits
 #define ADV_FEAT2_MASK        0x40   // FUTURE
 #define ADV_NAME_MASK         0x80
+
+// feature 1: what this node can do.  Sent only if ADV_CAPABILITIES is not zero.
+#define ADV_CAP_VERSION_MASK   0x000F   // newest packet version it can read (0 = not stated)
+#define ADV_CAP_RELAYS_NEWER   0x0010   // relays packets of versions it cannot read
+#define ADV_CAP_V2_IN_V1       0x0020   // reads version 2 packets carried inside version 1
+#define ADV_CAP_V2_NATIVE_OK   0x0040   // owner allows version 2 packets to be sent as such
+#ifndef ADV_CAPABILITIES
+  #define ADV_CAPABILITIES     0
+#endif
 
 class AdvertDataBuilder {
   uint8_t _type;
   bool _has_loc;
   const char* _name;
   int32_t _lat, _lon;
-  uint16_t _extra1 = 0;
+  uint16_t _extra1 = ADV_CAPABILITIES;
   uint16_t _extra2 = 0;
 public:
   AdvertDataBuilder(uint8_t adv_type) : _type(adv_type), _name(NULL), _has_loc(false) { }
