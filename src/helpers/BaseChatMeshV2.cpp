@@ -170,7 +170,7 @@ void BaseChatMesh::sendV2Route(ContactInfo& to, const uint8_t* path, uint8_t pat
   if (!nextV2Counter(to, counter)) return;
   mesh::Packet* pkt = createV2Packet(to, mcv2::ROUTE, counter, plain, len);
   if (pkt == NULL) return;
-  if (as_flood) {
+  if (as_flood || to.out_path_len == OUT_PATH_UNKNOWN) {
     sendFloodScoped(to, pkt, delay_millis);
   } else {
     sendDirect(pkt, to.out_path, to.out_path_len, delay_millis);

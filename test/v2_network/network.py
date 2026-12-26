@@ -298,6 +298,20 @@ def main():
         got = a.texts()
         check(ok and got == [("bob", "v2", "hello again")], "his second try goes out in version 2, route %sknown" % ("" if path_known else "un"), got)
     w.settle()
+
+    print("nobody knows a route when alice reminds bob")
+    b.fw.node_export_contact(b.h, a.key, c)
+    b.fw.node_forget_contact(b.h, a.key)
+    b.fw.node_import_contact(b.h, a.key, c)
+    a.fw.node_forget_path(a.h, b.key)
+    b.send(a, "hello once more")
+    w.run(400)
+    b.fw.node_forget_path(b.h, a.key)
+    w.settle()
+    check(all(body(f)[1] >> 6 != 3 for _, _, f in w.air), "no packet with an impossible route")
+    check(a.fw.node_path(a.h, b.key) != 0xFF and b.fw.node_path(b.h, a.key) != 0xFF, "both learn one")
+    check(deliver(w, b, a, "and again", tries=2) and a.texts()[-1:] == [("bob", "v2", "and again")], "and the next message arrives in version 2")
+    w.settle()
     refused = a.stats()["refused_v1"]
 
     print("bob goes back to the last release")
