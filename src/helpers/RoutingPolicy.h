@@ -63,6 +63,31 @@ inline ReplyRoute chooseReplyRoute(bool inbound_is_flood, bool have_supplied_pat
   return REPLY_ROUTE_FLOOD;
 }
 
+// The type numbers below are those of version 1.  A later version may use the same number for something else.
+inline bool isGroupFlood(const Packet* packet) {
+  uint8_t type = packet->getPayloadType();
+  return packet->isRouteFlood() && packet->getPayloadVer() == PAYLOAD_VER_1
+    && (type == PAYLOAD_TYPE_GRP_TXT || type == PAYLOAD_TYPE_GRP_DATA);
+}
+
+/**
+ * \returns  true if somebody is waiting for this flood: a direct message, request, receipt or route.
+ *           Group messages, adverts and anything unknown can wait.
+ */
+inline bool isUrgentFlood(const Packet* packet) {
+  return packet->getPayloadVer() == PAYLOAD_VER_1 && packet->getPayloadType() != PAYLOAD_TYPE_ADVERT && !isGroupFlood(packet);
+}
+
+/**
+ * \param  load  share of the last minute filled by packets heard, 0..1
+ * \returns  chance (out of 1000) of not relaying a group flood: none up to 5% load, then rising to all of them at 68%
+ */
+inline uint32_t groupRelayDropPerMille(float load) {
+  if (load <= 0.05f) return 0;
+  uint32_t p = (uint32_t)((load - 0.05f) / 0.95f * 1500.0f);
+  return p > 1000 ? 1000 : p;
+}
+
 /**
  * \brief  Which transport scope a flooded reply should be sent with.
  */

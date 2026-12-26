@@ -59,6 +59,11 @@ protected:
   virtual bool allowPacketForward(const Packet* packet);
 
   /**
+   * \returns  true to relay group floods last, and to relay fewer of them as the channel fills
+   */
+  virtual bool isThinningGroupFloods() const { return false; }
+
+  /**
    * \returns  number of milliseconds delay to apply to retransmitting the given packet.
    */
   virtual uint32_t getRetransmitDelay(const Packet* packet) override;

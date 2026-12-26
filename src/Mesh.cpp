@@ -1,4 +1,5 @@
 #include "Mesh.h"
+#include <helpers/RoutingPolicy.h>
 //#include <Arduino.h>
 
 namespace mesh {
@@ -512,6 +513,12 @@ DispatcherAction Mesh::routeRecvPacket(Packet* packet) {
     // append this node's hash to 'path'
     self_id.copyHashTo(&packet->path[n * packet->getPathHashSize()], packet->getPathHashSize());
     packet->setPathHashCount(n + 1);
+
+    if (isThinningGroupFloods()) {
+      // n == 0: we heard the sender itself, and may be the only repeater that did, so never thin those out
+      if (n > 0 && isGroupFlood(packet) && _rng->nextInt(0, 1000) < groupRelayDropPerMille(getChannelLoad())) return ACTION_RELEASE;
+      return ACTION_RETRANSMIT_DELAYED(isUrgentFlood(packet) ? 1 : 10 + n, getRetransmitDelay(packet));
+    }
 
     uint32_t d = getRetransmitDelay(packet);
     // as this propagates outwards, give it lower and lower priority

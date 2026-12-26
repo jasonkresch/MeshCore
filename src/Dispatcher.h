@@ -230,6 +230,8 @@ class Dispatcher {
   unsigned long tx_budget_ms;
   float tx_budget_carry;
   unsigned long last_budget_update;
+  float channel_load;
+  unsigned long last_load_update;
   unsigned long duty_cycle_window_ms;
 
   // Per-next-hop echo feedback, see RESEND_FEEDBACK_*.
@@ -245,6 +247,7 @@ class Dispatcher {
   void processRecvPacket(Packet* pkt);
   void updateTxBudget();
   void clearCadBusy() { cad_busy_start = 0; cad_busy_pkt = NULL; }
+  void addChannelLoad(uint32_t air_time);
 
 protected:
   PacketManager* _mgr;
@@ -266,6 +269,8 @@ protected:
     tx_budget_ms = 0;
     tx_budget_carry = 0;
     last_budget_update = 0;
+    channel_load = 0;
+    last_load_update = 0;
     duty_cycle_window_ms = 3600000;
     memset(_resend_feedback, 0, sizeof(_resend_feedback));
   }
@@ -334,6 +339,7 @@ public:
   unsigned long getTotalAirTime() const { return total_air_time; }
   unsigned long getReceiveAirTime() const {return rx_air_time; }
   unsigned long getRemainingTxBudget() const { return tx_budget_ms; }
+  float getChannelLoad() const;   // share of about the last minute filled by packets heard, 0..1
   uint32_t getNumSentFlood() const { return n_sent_flood; }
   uint32_t getNumSentDirect() const { return n_sent_direct; }
   uint32_t getNumRecvFlood() const { return n_recv_flood; }
