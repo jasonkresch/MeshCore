@@ -27,7 +27,11 @@ They are for the RAK4631 and devices built on it, such as the WisMesh Pocket. Gi
 
 **Frequency.** On a device that never ran MeshCore, these builds start at 917.525 MHz, bandwidth 62.5 kHz, SF7, CR5. That lies in the 902 to 928 MHz band used in North America, away from the usual MeshCore channel there, so that tests don't disturb your local mesh. Elsewhere, change it in `variants/rak4631/platformio.ini` and build again, because a repeater sends an advert as soon as it starts. A device that already ran MeshCore keeps its settings. Set all test devices to the same values, and keep them off the public channel until you trust the result.
 
-## Installing
+## Installing from the browser
+
+In Chrome or Edge on a computer, open the [flasher page](https://jasonkresch.github.io/MeshCore/). It installs the same files over USB, and has a form for setting up a repeater and a console.
+
+## Installing by hand
 
 1. Screw the antenna on. Transmitting without one can damage the radio.
 2. If the device ran MeshCore before, export its private key in the app if you want to keep the identity.
@@ -39,7 +43,7 @@ To go back, do the same with the normal MeshCore or Meshtastic file.
 
 **Companion.** Connect in the MeshCore app. The Bluetooth PIN is shown on the screen, or is 123456. Set a name.
 
-**Repeater.** Open the USB port in a serial terminal at 115200 baud, for example the console on the MeshCore flasher page, and enter:
+**Repeater.** Use the form on the flasher page, or open the USB port in a serial terminal at 115200 baud and enter:
 
 ```
 set name Test repeater
@@ -79,7 +83,7 @@ These commands show what a companion is doing:
 There are two ways to enter them:
 
 - With [meshcore-cli](https://github.com/meshcore-dev/meshcore-cli) on a computer, over Bluetooth or USB: `meshcore-cli cli "get v2"`
-- With any serial terminal: restart the companion, hold its button down within the first 8 seconds until "CLI Rescue" appears on the USB port (115200 baud), then type. Restart it when done.
+- In the console of the flasher page, or any serial terminal: restart the companion, hold its button down within the first 8 seconds until "CLI Rescue" appears on the USB port (115200 baud), then type. Restart it when done.
 
 In the answer to `get v2`, `repeats` counts further attempts at a message that had already arrived, which were shown only once. `v1 refused` counts version 1 messages in the name of a contact that uses version 2; it should stay 0 except in test 6, or after somebody removed a contact and added it again. `stack` is the least memory that was ever left to the main program. Please report it if it drops below 500.
 
@@ -92,6 +96,6 @@ In the answer to `get v2`, `repeats` counts further attempts at a message that h
 
 ## How it was tested so far
 
-[`test/v2_network`](../test/v2_network) runs the real message code of this branch and of version 1.19.0 on one simulated radio network: every combination of old and new, one frame in three lost, restarts, failing storage, changed and repeated frames, and going back. [`test/v2_storage`](../test/v2_storage) cuts the power at every step of saving. Neither says anything about timing on the air, range, or how it does on a busy channel.
+[`test/v2_network`](../test/v2_network) runs the real message code of this branch and of version 1.19.0 on one simulated radio network: every combination of old and new, one frame in three lost, restarts, failing storage, changed and repeated frames, and going back. [`test/v2_storage`](../test/v2_storage) cuts the power at every step of saving. [`test/flasher`](../test/flasher) compares the web flasher with Adafruit's own tool. None of them says anything about timing on the air, range, or how it does on a busy channel.
 
 Written with Claude (Anthropic).
