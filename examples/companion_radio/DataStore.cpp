@@ -330,7 +330,7 @@ void DataStore::saveContacts(DataStoreHost* host, bool (*filter)(const ContactIn
 
 void DataStore::loadV2States(DataStoreHost* host) {
   FILESYSTEM* fs = _getContactsChannelsFS();
-  // Only the new file exists if we were interrupted between the last two steps of saving.  Then it is complete.
+  // Only the new file exists if power was lost between the last two steps of saving.  Then it is complete.
   File file = openRead(fs, fs->exists(V2_STATE_FILE) ? V2_STATE_FILE : V2_STATE_NEW);
   if (!file) return;
   V2SavedState state;
@@ -345,16 +345,23 @@ bool DataStore::saveV2States(DataStoreHost* host) {
 
   bool success = true;
   uint32_t idx = 0;
+  size_t size = 0;
   V2SavedState state;
   while (success && host->getV2StateForSave(idx, state)) {
     success = file.write((uint8_t *)&state, sizeof(state)) == sizeof(state);
+    size += sizeof(state);
   }
   file.close();
+  // LittleFS writes the last part when the file is closed, and does not say if that failed
+  file = openRead(fs, V2_STATE_NEW);
+  success = success && file && file.size() == size;
+  if (file) file.close();
   if (!success) {
     fs->remove(V2_STATE_NEW);
     return false;
   }
-  if (fs->exists(V2_STATE_FILE)) fs->remove(V2_STATE_FILE);
+  if (fs->rename(V2_STATE_NEW, V2_STATE_FILE)) return true;
+  fs->remove(V2_STATE_FILE);          // not every file system replaces a file by renaming
   return fs->rename(V2_STATE_NEW, V2_STATE_FILE);
 }
 #endif

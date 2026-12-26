@@ -22,6 +22,9 @@ jobs:
       - name: Old and new firmware on one simulated network
         run: test/v2_network/run.sh
 
+      - name: Counters in flash when power fails or space runs out
+        run: test/v2_storage/run.sh
+
       - uses: ./.github/actions/setup-build-environment
 
       - name: MeshCore's own unit tests
