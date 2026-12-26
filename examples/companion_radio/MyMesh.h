@@ -11,7 +11,7 @@
 #endif
 
 #ifndef FIRMWARE_VERSION
-#define FIRMWARE_VERSION "v1.19.0"
+#define FIRMWARE_VERSION "v1.19.0-v2test1"
 #endif
 
 #if defined(NRF52_PLATFORM) || defined(STM32_PLATFORM)
@@ -173,6 +173,14 @@ protected:
   bool onChannelLoaded(uint8_t channel_idx, const ChannelDetails& ch) override { return setChannel(channel_idx, ch); }
   bool getChannelForSave(uint8_t channel_idx, ChannelDetails& ch) override { return getChannel(channel_idx, ch); }
 
+#ifdef ENABLE_V2
+  void onV2StateLoaded(const V2SavedState& state) override;
+  bool getV2StateForSave(uint32_t& idx, V2SavedState& state) override;
+  bool isV2Enabled() const override { return !_prefs.v2_disabled; }
+  bool saveV2States() override;
+  void onV2StateChanged() override;
+#endif
+
   void clearPendingReqs() {
     pending_login = pending_status = pending_telemetry = pending_discovery = pending_req = 0;
   }
@@ -216,6 +224,10 @@ private:
   // helpers, short-cuts
   void saveChannels() { _store->saveChannels(this); }
   void saveContacts();
+#ifdef ENABLE_V2
+  bool handleV2Command(const char* command, char* reply);
+  unsigned long dirty_v2_expiry = 0;
+#endif
 
   DataStore* _store;
   NodePrefs _prefs;

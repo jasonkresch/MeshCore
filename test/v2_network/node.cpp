@@ -1,0 +1,213 @@
+// A MeshCore node with a fake radio, clock and flash.  Compiled into a shared library, once from this source tree and once from the
+// last release, so that network.py can connect both kinds.  Everything between the edges is the real firmware code.
+#include <Arduino.h>
+#include <helpers/BaseChatMesh.h>
+#include <helpers/SimpleMeshTables.h>
+#include <helpers/StaticPoolPacketManager.h>
+
+#include <map>
+#include <string>
+#include <vector>
+
+#define API extern "C" __attribute__((visibility("default")))
+using Bytes = std::vector<uint8_t>;
+
+struct Edges {
+  struct : mesh::Radio {
+    std::vector<Bytes> incoming;
+    Bytes sending;
+    bool busy = false;
+    int recvRaw(uint8_t* dest, int) override {
+      if (incoming.empty()) return 0;
+      Bytes b = incoming.front();
+      incoming.erase(incoming.begin());
+      memcpy(dest, b.data(), b.size());
+      return b.size();
+    }
+    uint32_t getEstAirtimeFor(int len) override { return 60 + 4*len; }
+    float packetScore(float, int) override { return 1; }
+    bool startSendRaw(const uint8_t* b, int len) override { sending.assign(b, b + len); busy = true; return true; }
+    bool isSendComplete() override { return !busy; }
+    void onSendFinished() override {}
+    bool isInRecvMode() const override { return !busy; }
+  } radio;
+  struct : mesh::MillisecondClock {
+    unsigned long now = 1000;
+    unsigned long getMillis() override { return now; }
+  } ms;
+  struct : mesh::RTCClock {
+    uint32_t now = 0;
+    uint32_t getCurrentTime() override { return now; }
+    void setCurrentTime(uint32_t t) override { now = t; }
+  } rtc;
+  struct : mesh::RNG {
+    uint64_t state = 1;
+    void random(uint8_t* dest, size_t len) override {
+      while (len--) { state = state * 6364136223846793005ULL + 1442695040888963407ULL; *dest++ = state >> 56; }
+    }
+  } rng;
+  SimpleMeshTables tables;
+  StaticPoolPacketManager pool{16};
+};
+
+struct Node : Edges, BaseChatMesh {
+  bool relay;
+  std::vector<std::string> events;
+  bool v2_on = true, flash_ok = true;
+  int saves = 0;
+
+  Node(uint32_t seed, bool relay, uint32_t unix_time) : BaseChatMesh(Edges::radio, Edges::ms, Edges::rng, Edges::rtc, Edges::pool, Edges::tables), relay(relay) {
+    Edges::rtc.now = unix_time;
+    Edges::rng.state = seed;
+    uint8_t key[32];
+    Edges::rng.random(key, 32);
+    self_id = mesh::LocalIdentity(&(Edges::rng));
+    Edges::rng.state = seed * 7919 + unix_time;
+    begin();
+  }
+  void event(const char* kind, const std::string& what) { events.push_back(std::string(kind) + " " + what); }
+
+  bool allowPacketForward(const mesh::Packet*) override { return relay; }
+  void onDiscoveredContact(ContactInfo&, bool, uint8_t, const uint8_t*) override {}
+  void onContactPathUpdated(const ContactInfo& c) override { event("path", std::string(c.name) + " " + std::to_string(c.out_path_len & 63)); }
+  ContactInfo* processAck(const uint8_t* data) override {
+    char hex[9];
+    sprintf(hex, "%02x%02x%02x%02x", data[3], data[2], data[1], data[0]);
+    event("ack", hex);
+    return NULL;
+  }
+  void onMessageRecv(const ContactInfo& c, mesh::Packet* p, uint32_t ts, const char* text) override {
+    event("msg", std::string(c.name) + " " + (p->getPayloadType() == PAYLOAD_TYPE_GRP_DATA ? "v2 " : "v1 ") + std::to_string(ts) + " " + text);
+  }
+  void onCommandDataRecv(const ContactInfo&, mesh::Packet*, uint32_t, const char*) override {}
+  void onCLICommandRecv(const ContactInfo&, mesh::Packet*, uint32_t, const char*, char*) override {}
+  void onSignedMessageRecv(const ContactInfo&, mesh::Packet*, uint32_t, const uint8_t*, const char*) override {}
+  uint32_t calcFloodTimeoutMillisFor(uint32_t t) const override { return 500 + 16*t; }
+  uint32_t calcDirectTimeoutMillisFor(uint32_t t, uint8_t path_len) const override { return 500 + (6*t + 250) * ((path_len & 63) + 1); }
+  void onSendTimeout() override { event("timeout", ""); }
+  void onChannelMessageRecv(const mesh::GroupChannel&, mesh::Packet*, uint32_t, const char* text) override { event("group", text); }
+  void onChannelDataRecv(const mesh::GroupChannel&, mesh::Packet*, uint16_t, const uint8_t* data, size_t len) override { event("data", std::string((const char *)data, len)); }
+  uint8_t onContactRequest(const ContactInfo&, uint32_t, const uint8_t*, uint8_t, uint8_t*) override { return 0; }
+  void onContactResponse(const ContactInfo&, const uint8_t*, uint8_t) override {}
+  uint32_t getRetransmitDelay(const mesh::Packet* p) override { return getRNG()->nextInt(0, 6) * 200; }
+  uint32_t getDirectRetransmitDelay(const mesh::Packet* p) override { return 200; }
+
+  ContactInfo* find(const uint8_t* key) { return lookupContactByPubKey(key, PUB_KEY_SIZE); }
+
+#ifdef ENABLE_V2
+  using BaseChatMesh::v2_stats;
+  using BaseChatMesh::usesV2;
+  uint8_t getMaxResendAttempts() const override { return 2; }
+  bool isV2Enabled() const override { return v2_on; }
+
+  // Flash: states as last saved, by key
+  std::map<Bytes, V2SavedState> flash;
+  bool dirty = false;
+  bool saveV2States() override {
+    if (!flash_ok) return false;
+    flash.clear();
+    for (int i = 0; i < getTotalContactSlots(); i++) {
+      const ContactInfo* c = getContactSlot(i);
+      if (c->isEmptySlot() || !c->v2.isWorthSaving()) continue;
+      flash[Bytes(c->id.pub_key, c->id.pub_key + PUB_KEY_SIZE)].from(c->id.pub_key, c->v2);
+    }
+    dirty = false;
+    saves++;
+    return true;
+  }
+  void onV2StateChanged() override { dirty = true; }
+#endif
+};
+
+API Node* node_new(uint32_t seed, int relay, uint32_t unix_time) { return new Node(seed, relay, unix_time); }
+API void node_free(Node* n) { delete n; }
+API void node_key(Node* n, uint8_t* dest) { memcpy(dest, n->self_id.pub_key, PUB_KEY_SIZE); }
+API void node_tick(Node* n, int ms) { n->Edges::ms.now += ms; n->loop(); }
+API void node_set_time(Node* n, uint32_t t) { n->Edges::rtc.now = t; }
+API void node_receive(Node* n, const uint8_t* b, int len) { n->Edges::radio.incoming.push_back(Bytes(b, b + len)); }
+// The frame on the air, or 0
+API int node_sending(Node* n, uint8_t* dest) {
+  if (!n->Edges::radio.busy) return 0;
+  memcpy(dest, n->Edges::radio.sending.data(), n->Edges::radio.sending.size());
+  return n->Edges::radio.sending.size();
+}
+API void node_sent(Node* n) { n->Edges::radio.busy = false; }
+API int node_queue(Node* n) { return n->Edges::pool.getOutboundTotal(); }
+API void node_advert(Node* n, const char* name) { n->sendFlood(n->createSelfAdvert(name)); }
+API int node_event(Node* n, char* dest) {
+  if (n->events.empty()) return 0;
+  strcpy(dest, n->events.front().c_str());
+  n->events.erase(n->events.begin());
+  return 1;
+}
+API int node_send(Node* n, const uint8_t* to, uint32_t ts, int attempt, const char* text, uint32_t* ack) {
+  ContactInfo* c = n->find(to);
+  uint32_t timeout;
+  if (!c) return -1;
+  ContactInfo copy = *c;    // as some callers do
+  return n->sendMessage(copy, ts, attempt, text, *ack, timeout);
+}
+API int node_knows(Node* n, const uint8_t* key) { return n->find(key) != NULL; }
+API int node_path(Node* n, const uint8_t* key) { return n->find(key)->out_path_len; }
+API void node_forget_path(Node* n, const uint8_t* key) { n->find(key)->out_path_len = OUT_PATH_UNKNOWN; }
+API void node_forget_contact(Node* n, const uint8_t* key) { n->removeContact(*n->find(key)); }
+// Contacts as other firmware keeps them, so without anything about version 2
+API int node_export_contact(Node* n, const uint8_t* key, uint8_t* dest) {
+  ContactInfo* c = n->find(key);
+  memcpy(dest, c->name, 32);
+  dest[32] = c->type;
+  dest[33] = c->out_path_len;
+  memcpy(&dest[34], c->out_path, 64);
+  memcpy(&dest[98], &c->last_advert_timestamp, 4);
+  return 102;
+}
+API void node_import_contact(Node* n, const uint8_t* key, const uint8_t* src) {
+  ContactInfo c;
+  c.id = mesh::Identity(key);
+  c.flags = 0; c.lastmod = 0; c.gps_lat = c.gps_lon = 0; c.sync_since = 0;
+  memcpy(c.name, src, 32);
+  c.type = src[32];
+  c.out_path_len = src[33];
+  memcpy(c.out_path, &src[34], 64);
+  memcpy(&c.last_advert_timestamp, &src[98], 4);
+  n->addContact(c);
+}
+API void node_add_channel(Node* n, uint8_t hash, const uint8_t* secret) {
+  ChannelDetails ch;
+  memset(&ch, 0, sizeof(ch));
+  strcpy(ch.name, "test");
+  memcpy(ch.channel.secret, secret, 16);
+  int idx = 0;
+  n->setChannel(idx, ch);
+}
+API int node_channel_hash(Node* n) { ChannelDetails ch; n->getChannel(0, ch); return ch.channel.hash[0]; }
+API void node_send_group(Node* n, const char* name, const char* text) {
+  ChannelDetails ch;
+  n->getChannel(0, ch);
+  n->sendGroupMessage(n->Edges::rtc.now, ch.channel, name, text, strlen(text));
+}
+API void node_send_group_data(Node* n, const char* data) {
+  ChannelDetails ch;
+  n->getChannel(0, ch);
+  n->sendGroupData(ch.channel, NULL, OUT_PATH_UNKNOWN, 0xFF00, (const uint8_t *)data, strlen(data));
+}
+#ifdef ENABLE_V2
+API void node_set_v2(Node* n, int on) { n->v2_on = on; }
+API void node_set_flash(Node* n, int ok) { n->flash_ok = ok; }
+API int node_saves(Node* n) { return n->saves; }
+API void node_lazy_save(Node* n) { if (n->dirty) n->saveV2States(); }
+API int node_flash_size(Node* n) { return n->flash.size() * sizeof(V2SavedState); }
+API void node_read_flash(Node* n, uint8_t* dest) { for (auto& f : n->flash) { memcpy(dest, &f.second, sizeof(V2SavedState)); dest += sizeof(V2SavedState); } }
+API void node_write_flash(Node* n, const uint8_t* src, int len) {
+  for (; len >= (int)sizeof(V2SavedState); src += sizeof(V2SavedState), len -= sizeof(V2SavedState)) {
+    V2SavedState s;
+    memcpy(&s, src, sizeof(s));
+    ContactInfo* c = n->find(s.pub_key);
+    if (c) s.to(c->v2);
+  }
+  n->saveV2States();
+}
+API void node_stats(Node* n, uint32_t* dest) { memcpy(dest, &n->v2_stats, sizeof(V2Stats)); }
+API int node_uses_v2(Node* n, const uint8_t* key) { return n->usesV2(*n->find(key)); }
+API uint32_t node_next_counter(Node* n, const uint8_t* key) { return n->find(key)->v2.send_next; }
+#endif

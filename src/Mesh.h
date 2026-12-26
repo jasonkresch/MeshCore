@@ -1,6 +1,7 @@
 #pragma once
 
 #include <Dispatcher.h>
+#include <helpers/v2/V2Carrier.h>
 
 namespace mesh {
 
@@ -32,7 +33,7 @@ class Mesh : public Dispatcher {
 
   void removeSelfFromPath(Packet* packet);
   void routeDirectRecvAcks(Packet* packet, uint32_t delay_millis);
-  void cancelPendingFinalHopResend();  // drop one queued final-hop resend when an ACK of the destination is heard
+  void cancelPendingFinalHopResend(const Packet* v2_receipt = NULL);  // drop one queued final-hop resend when an ACK or v2 receipt of the destination is heard
   //void routeRecvAcks(Packet* packet, uint32_t delay_millis);
   DispatcherAction forwardMultipartDirect(Packet* pkt, uint32_t delay_millis);
 
@@ -85,6 +86,15 @@ protected:
    *           before that relay is dropped as redundant.  0 = never drop.
    */
   virtual uint8_t getRelayCancelCopies() const { return 0; }
+
+#ifdef ENABLE_V2
+  /**
+   * \brief  A version 2 packet arrived inside a version 1 group data packet.
+   * \param  fixed  the part that follows the version 2 header byte
+   * \returns  true if it was for this node, so that it is not passed on
+   */
+  virtual bool onV2CarrierRecv(Packet* packet, mcv2::Kind kind, const uint8_t* fixed, size_t len) { return false; }
+#endif
 
   /**
    * \brief  Perform search of local DB of peers/contacts.

@@ -11,6 +11,10 @@ public:
   virtual bool getContactForSave(uint32_t idx, ContactInfo& contact) =0;
   virtual bool onChannelLoaded(uint8_t channel_idx, const ChannelDetails& ch) =0;
   virtual bool getChannelForSave(uint8_t channel_idx, ChannelDetails& ch) =0;
+#ifdef ENABLE_V2
+  virtual void onV2StateLoaded(const V2SavedState& state) =0;
+  virtual bool getV2StateForSave(uint32_t& idx, V2SavedState& state) =0;   // skips contacts that have none
+#endif
 };
 
 class DataStore {
@@ -38,6 +42,10 @@ public:
   void loadContacts(DataStoreHost* host);
   void saveContacts(DataStoreHost* host, bool (*filter)(const ContactInfo& c) = NULL);
   void loadChannels(DataStoreHost* host);
+#ifdef ENABLE_V2
+  void loadV2States(DataStoreHost* host);
+  bool saveV2States(DataStoreHost* host);
+#endif
   void saveChannels(DataStoreHost* host);
   void migrateToSecondaryFS();
   uint8_t getBlobByKey(const uint8_t key[], int key_len, uint8_t dest_buf[]);

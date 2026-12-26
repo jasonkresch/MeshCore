@@ -216,6 +216,7 @@ DispatcherAction Mesh::onRecvPacket(Packet* pkt) {
 
       if (!_tables->wasSeen(pkt)) {
         _tables->markSeen(pkt);
+        if (isV2Carrier(pkt, mcv2::RECEIPT)) cancelPendingFinalHopResend(pkt);   // proof of arrival, like an ACK above
 
         // Detect the final relay hop: only our own hash remained in the path, so after
         // removeSelfFromPath() the destination is reached implicitly (it lives in the payload
@@ -225,7 +226,7 @@ DispatcherAction Mesh::onRecvPacket(Packet* pkt) {
         // mark this packet to allow exactly one ACK-cancellable resend (see resendPacket() and
         // cancelPendingFinalHopResend()): the resend self-cancels on the returning ACK, so the
         // destination is not flooded.
-        if (pkt->getPathHashCount() == 1 && pkt->getPayloadType() == PAYLOAD_TYPE_TXT_MSG) {
+        if (pkt->getPathHashCount() == 1 && (pkt->getPayloadType() == PAYLOAD_TYPE_TXT_MSG || isV2Carrier(pkt, mcv2::MESSAGE))) {
           pkt->final_hop_ack_resend = true;
         }
 
@@ -376,6 +377,14 @@ direct_path_done:
         MESH_DEBUG_PRINTLN("%s Mesh::onRecvPacket(): incomplete data packet", getLogDateTime());
       } else if (!_tables->wasSeen(pkt)) {
         _tables->markSeen(pkt);
+      #ifdef ENABLE_V2
+        // The marker can also be the hash of an ordinary channel, so go on below if this is not a version 2 packet for us
+        mcv2::Kind kind;
+        size_t fixed_len;
+        const uint8_t* fixed = pkt->getPayloadType() == PAYLOAD_TYPE_GRP_DATA ? mcv2::unwrapCarrier(pkt->payload, pkt->payload_len, kind, fixed_len) : NULL;
+        if (fixed && onV2CarrierRecv(pkt, kind, fixed, fixed_len)) break;   // for us, so not passed on
+      #endif
+        if (isV2Carrier(pkt, mcv2::RECEIPT)) cancelPendingFinalHopResend(pkt);   // flooded, as the destination knows no way back
         // scan channels DB, for all matching hashes of 'channel_hash' (max 4 matches supported ATM)
         GroupChannel channels[4];
         int num = searchChannelsByHash(&channel_hash, channels, 4);
@@ -505,7 +514,7 @@ void Mesh::removeSelfFromPath(Packet* pkt) {
   }
 }
 
-void Mesh::cancelPendingFinalHopResend() {
+void Mesh::cancelPendingFinalHopResend(const Packet* v2_receipt) {
   // A destination has ACKed receipt. ACKs are produced in delivery order, so the OLDEST pending
   // final-hop resend is taken as the one for the message this ACK acknowledges (FIFO). Cancel
   // exactly one — the earliest still-queued resend. Called when an ACK is heard straight from a
@@ -513,6 +522,7 @@ void Mesh::cancelPendingFinalHopResend() {
   // zero-hop direct ACK) and when an ACK travels back along the return path with us as next hop.
   // The message is encrypted for the relay, so the ACK cannot be matched to it: an ACK for
   // another message, or of another neighbour, can cancel this resend instead.
+  // A version 2 receipt names the message, so there only the right one is cancelled.
   //
   // The sending_attempts > 0 guard is essential: it selects only actual resends (the attempt
   // counter is bumped in resendPacket() before re-queueing) and never the original final-hop
@@ -526,7 +536,7 @@ void Mesh::cancelPendingFinalHopResend() {
   for (int i = 0; i < _mgr->getOutboundTotal(); i++) {
     Packet* queued = _mgr->getOutboundByIdx(i);
     if (queued && queued->final_hop_ack_resend && queued->sending_attempts > 0 &&
-        queued->isRouteDirect() && queued->getPayloadType() == PAYLOAD_TYPE_TXT_MSG) {
+        queued->isRouteDirect() && (v2_receipt ? isV2ReceiptFor(v2_receipt, queued) : queued->getPayloadType() == PAYLOAD_TYPE_TXT_MSG)) {
       MESH_DEBUG_PRINTLN("%s Mesh::cancelPendingFinalHopResend(): ACK heard, canceling oldest "
                          "final-hop resend (queued) %s", getLogDateTime(), queued->getHashHex());
       Packet* removed = _mgr->removeOutboundByIdx(i);

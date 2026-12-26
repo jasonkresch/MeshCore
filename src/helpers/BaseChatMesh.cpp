@@ -24,6 +24,9 @@ mesh::Packet* BaseChatMesh::createSelfAdvert(const char* name) {
   uint8_t app_data_len;
   {
     AdvertDataBuilder builder(ADV_TYPE_CHAT, name);
+  #ifdef ENABLE_V2
+    if (!isV2Enabled()) builder.setFeat1(0);
+  #endif
     app_data_len = builder.encodeTo(app_data);
   }
 
@@ -35,6 +38,9 @@ mesh::Packet* BaseChatMesh::createSelfAdvert(const char* name, double lat, doubl
   uint8_t app_data_len;
   {
     AdvertDataBuilder builder(ADV_TYPE_CHAT, name, lat, lon);
+  #ifdef ENABLE_V2
+    if (!isV2Enabled()) builder.setFeat1(0);
+  #endif
     app_data_len = builder.encodeTo(app_data);
   }
 
@@ -203,6 +209,9 @@ void BaseChatMesh::onAdvertRecv(mesh::Packet* packet, const mesh::Identity& id, 
   }
   from->last_advert_timestamp = timestamp;
   from->lastmod = getRTCClock()->getCurrentTime();
+#ifdef ENABLE_V2
+  noteV2Caps(*from, parser.getFeat1());
+#endif
 
   onDiscoveredContact(*from, is_new, packet->path_len, packet->path);       // let UI know
 }
@@ -251,6 +260,13 @@ void BaseChatMesh::onPeerDataRecv(mesh::Packet* packet, uint8_t type, int sender
     size_t text_ofs = (flags == TXT_TYPE_SIGNED_PLAIN) ? 9 : 5;   // signed text starts after 4-byte sender prefix
     if (len < text_ofs || !mesh::isValidUtf8TextAndPadding(&data[text_ofs], len - text_ofs)) {
       MESH_DEBUG_PRINTLN("onPeerDataRecv: invalid text payload!");
+  #ifdef ENABLE_V2
+    } else if (flags == TXT_TYPE_PLAIN && isV2Enabled() && from.v2.isUsed()) {
+      // This contact writes to us in version 2, so a version 1 message in its name is not to be trusted.  If it has really gone
+      // back to older firmware, its next advert says so.  See noteV2Caps().
+      v2_stats.refused_v1++;
+      MESH_DEBUG_PRINTLN("onPeerDataRecv: refused version 1 message, contact uses version 2");
+  #endif
     } else if (flags == TXT_TYPE_PLAIN) {
       from.lastmod = getRTCClock()->getCurrentTime(); // update last heard time
       onMessageRecv(from, packet, sender_timestamp, (const char *) &data[5]);  // let UI know
@@ -488,6 +504,12 @@ mesh::Packet* BaseChatMesh::composeMsgPacket(const ContactInfo& recipient, uint3
 }
 
 int  BaseChatMesh::sendMessage(const ContactInfo& recipient, uint32_t timestamp, uint8_t attempt, const char* text, uint32_t& expected_ack, uint32_t& est_timeout) {
+#ifdef ENABLE_V2
+  // 'recipient' may be a copy, but the counters are in the original
+  ContactInfo* contact = lookupContactByPubKey(recipient.id.pub_key, PUB_KEY_SIZE);
+  if (contact && usesV2(*contact)) return sendV2Message(*contact, timestamp, attempt, text, expected_ack, est_timeout);
+#endif
+
   mesh::Packet* pkt = composeMsgPacket(recipient, timestamp, attempt, text, expected_ack);
   if (pkt == NULL) return MSG_SEND_FAILED;
 

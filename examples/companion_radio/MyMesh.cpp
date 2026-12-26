@@ -1021,6 +1021,9 @@ void MyMesh::begin() {
 
   resetContacts();
   _store->loadContacts(this);
+#ifdef ENABLE_V2
+  _store->loadV2States(this);
+#endif
   bootstrapRTCfromContacts();
   addChannel("Public", PUBLIC_GROUP_PSK); // pre-configure public channel
   _store->loadChannels(this);
@@ -1541,6 +1544,9 @@ void MyMesh::handleCmdFrame(size_t len) {
     if (dirty_contacts_expiry) { // is there are pending dirty contacts write needed?
       saveContacts();
     }
+  #ifdef ENABLE_V2
+    if (dirty_v2_expiry) saveV2States();
+  #endif
     board.reboot();
   } else if (cmd_frame[0] == CMD_GET_BATT_AND_STORAGE) {
     uint8_t reply[11];
@@ -1575,6 +1581,11 @@ void MyMesh::handleCmdFrame(size_t len) {
           // re-load contacts, to invalidate ecdh shared_secrets
           resetContacts();
           _store->loadContacts(this);
+        #ifdef ENABLE_V2
+          _store->loadV2States(this);
+          resetV2Counters();
+          saveV2States();
+        #endif
         } else {
           writeErrFrame(ERR_CODE_FILE_IO_ERROR);
         }
@@ -2098,6 +2109,67 @@ void MyMesh::saveContacts() {
   _store->saveContacts(this, save_filter);
 }
 
+#ifdef ENABLE_V2
+void MyMesh::onV2StateLoaded(const V2SavedState& state) {
+  ContactInfo* contact = lookupContactByPubKey(state.pub_key, PUB_KEY_SIZE);
+  if (contact) state.to(contact->v2);
+}
+
+bool MyMesh::getV2StateForSave(uint32_t& idx, V2SavedState& state) {
+  while (idx < (uint32_t)getTotalContactSlots()) {
+    const ContactInfo* contact = getContactSlot(idx++);
+    if (!save_filter(*contact) || !contact->v2.isWorthSaving()) continue;
+    state.from(contact->id.pub_key, contact->v2);
+    return true;
+  }
+  return false;
+}
+
+bool MyMesh::saveV2States() {
+  if (!_store->saveV2States(this)) return false;
+  dirty_v2_expiry = 0;
+  return true;
+}
+
+void MyMesh::onV2StateChanged() {
+  if (dirty_v2_expiry == 0) dirty_v2_expiry = futureMillis(LAZY_CONTACTS_WRITE_DELAY);
+}
+
+// For testing: shows whether a private message will be sent, or was received, in version 2
+bool MyMesh::handleV2Command(const char* command, char* reply) {
+  if (strcmp(command, "get v2") == 0) {
+    int able = 0;
+    for (int i = 0; i < getTotalContactSlots(); i++) able += usesV2(*getContactSlot(i));
+    sprintf(reply, "> %s, contacts %d, sent %lu, confirmed %lu, received %lu, repeats %lu, v1 refused %lu", isV2Enabled() ? "on" : "off",
+      able, (unsigned long)v2_stats.sent, (unsigned long)v2_stats.confirmed, (unsigned long)v2_stats.received,
+      (unsigned long)v2_stats.repeats, (unsigned long)v2_stats.refused_v1);
+  #ifdef NRF52_PLATFORM
+    // least that was ever left of the loop task's 4 KB
+    sprintf(&reply[strlen(reply)], ", stack %lu", (unsigned long)(uxTaskGetStackHighWaterMark(NULL) * sizeof(StackType_t)));
+  #endif
+    return true;
+  }
+  if (strcmp(command, "set v2 on") == 0 || strcmp(command, "set v2 off") == 0) {
+    _prefs.v2_disabled = command[8] == 'f';
+    savePrefs();
+    strcpy(reply, "OK - now send an advert, so that your contacts know");
+    return true;
+  }
+  if (memcmp(command, "get v2 ", 7) == 0) {
+    const ContactInfo* contact = searchContactsByPrefix(&command[7]);
+    if (contact == NULL) {
+      strcpy(reply, "Error, no such contact");
+    } else {
+      const V2State& s = contact->v2;
+      sprintf(reply, "> %s: next message in %s, advert says %04X, has written v2: %s, sent up to %lu, received up to %lu", contact->name,
+        usesV2(*contact) ? "v2" : "v1", s.caps, s.isUsed() ? "yes" : "no", (unsigned long)s.send_next, (unsigned long)s.window.highest());
+    }
+    return true;
+  }
+  return false;
+}
+#endif
+
 void MyMesh::enterCLIRescue() {
   _cli_rescue = true;
   cli_command[0] = 0;
@@ -2130,7 +2202,14 @@ bool MyMesh::handleCommand(const char* command, uint32_t sender_timestamp, char*
     return true;
   }
 
+#ifdef ENABLE_V2
+  if (handleV2Command(command, reply)) return true;
+#endif
+
   if (strcmp(command, "reboot") == 0) {
+  #ifdef ENABLE_V2
+    if (dirty_v2_expiry) saveV2States();
+  #endif
     board.reboot(); // doesn't return
     return true;
   }
@@ -2483,6 +2562,9 @@ void MyMesh::checkCLIRescueCmd() {
         savePrefs();
         saveContacts();
         saveChannels();
+      #ifdef ENABLE_V2
+        saveV2States();
+      #endif
         Serial.println("  > erase and rebuild done");
       } else {
         Serial.println("  Error: erase failed");
@@ -2668,9 +2750,17 @@ void MyMesh::loop() {
     saveContacts();
     dirty_contacts_expiry = 0;
   }
+#ifdef ENABLE_V2
+  if (dirty_v2_expiry && millisHasNowPassed(dirty_v2_expiry)) {
+    if (!saveV2States()) dirty_v2_expiry = futureMillis(60000);   // try again later
+  }
+#endif
 }
 
 // To check if there is pending work
 bool MyMesh::hasPendingWork() const {
+#ifdef ENABLE_V2
+  if (dirty_v2_expiry) return true;
+#endif
   return _mgr->getOutboundTotal() > 0 || dirty_contacts_expiry != 0;
 }

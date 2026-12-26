@@ -945,7 +945,9 @@ void UITask::onMessageRecv(mesh::Packet *pkt, const ContactInfo &from, uint8_t t
   if (!(txt_type == TXT_TYPE_PLAIN || txt_type == TXT_TYPE_SIGNED_PLAIN)) return;
 
   uint8_t path_count = pkt->isRouteFlood() ? pkt->getPathHashCount() : 0xFF;
-  ((MsgPreviewScreen *) msg_preview)->addPreview(path_count, from.name, text);
+  char name[sizeof(from.name) + 8];
+  snprintf(name, sizeof(name), mesh::isV2Carrier(pkt, mcv2::MESSAGE) ? "%s [v2]" : "%s", from.name);
+  ((MsgPreviewScreen *) msg_preview)->addPreview(path_count, name, text);
   setCurrScreen(msg_preview);
 
   if (_display != NULL) {
