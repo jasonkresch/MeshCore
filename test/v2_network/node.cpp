@@ -2,6 +2,10 @@
 // last release, so that network.py can connect both kinds.  Everything between the edges is the real firmware code.
 #include <Arduino.h>
 #include <helpers/BaseChatMesh.h>
+#ifdef NEIGHBOUR_MAPS
+  #include <helpers/Dependents.h>
+  #include <helpers/NeighbourMaps.h>
+#endif
 #include <helpers/SimpleMeshTables.h>
 #include <helpers/StaticPoolPacketManager.h>
 
@@ -16,7 +20,7 @@ struct Edges {
   struct : mesh::Radio {
     std::vector<Bytes> incoming;
     Bytes sending;
-    bool busy = false;
+    bool busy = false, quiet = false;
     int recvRaw(uint8_t* dest, int) override {
       if (incoming.empty()) return 0;
       Bytes b = incoming.front();
@@ -27,6 +31,8 @@ struct Edges {
     uint32_t getEstAirtimeFor(int len) override { return 60 + 4*len; }
     float packetScore(float, int) override { return 1; }
     bool startSendRaw(const uint8_t* b, int len) override { sending.assign(b, b + len); busy = true; return true; }
+    float snr = 0;
+    float getLastSNR() const override { return snr; }
     bool isSendComplete() override { return !busy; }
     void onSendFinished() override {}
     bool isInRecvMode() const override { return !busy; }
@@ -94,6 +100,62 @@ struct Node : Edges, BaseChatMesh {
 
   ContactInfo* find(const uint8_t* key) { return lookupContactByPubKey(key, PUB_KEY_SIZE); }
 
+#ifdef NEIGHBOUR_MAPS
+  // as in examples/simple_repeater
+  NeighbourMaps maps;
+  int detours = 0;
+  bool map_sender_unknown = false;
+  uint32_t uptimeSecs() { return Edges::ms.now / 1000; }
+  uint8_t getMaxDetours() const override { return relay ? 2 : 0; }
+  bool isThinningGroupFloods() const override { return relay; }
+  int cancel_copies = 0;
+  uint8_t getRelayCancelCopies() const override { return cancel_copies; }
+  bool quiet_copies = true;
+  bool isSendingQuietCopies() const override { return quiet_copies; }
+  void setQuiet(bool quiet) override { Edges::radio.quiet = quiet; }
+  bool automatic = false;
+  Dependents dependents;
+  RepeaterCensus census;
+  bool mayLeaveOutRelays() const override { return !automatic || dependents.getSpareDecibels(Edges::ms.now / 1000) >= 6; }
+  mesh::DispatcherAction onRecvPacket(mesh::Packet* p) override {
+    int margin = (int)(p->getSNR() + 10);
+    if (relay && p->isRouteFlood()) dependents.onFloodRecv(p, self_id, margin, uptimeSecs());
+    if (!relay && p->isRouteFlood()) census.onFloodRecv(p, margin);
+    return BaseChatMesh::onRecvPacket(p);
+  }
+  bool sendNotice() {
+    uint8_t data[RepeaterCensus::NOTICE_SIZE];
+    int len = census.createNotice(self_id, data);
+    mesh::Packet* pkt = len ? createControlData(data, len) : NULL;
+    if (pkt) sendZeroHop(pkt);
+    return pkt;
+  }
+  uint32_t getMaxGroupRelayAge() const override { return relay ? 6000 : 0; }
+  bool findDetour(mesh::Packet* packet) override {
+    if (!maps.findDetour(self_id, packet, uptimeSecs())) return false;
+    detours++;
+    return true;
+  }
+  void sendMap() {
+    uint8_t data[NeighbourMaps::MAX_SIZE];
+    int len = maps.createMap(self_id, getRTCClock()->getCurrentTimeUnique(), uptimeSecs(), data);
+    mesh::Packet* pkt = len ? createControlData(data, len) : NULL;
+    if (pkt) sendZeroHop(pkt);
+  }
+  void onControlDataRecv(mesh::Packet* p) override {
+    if (relay) dependents.onNotice(p->payload, p->payload_len, self_id, uptimeSecs());
+    if (!relay || p->payload[0] != CTL_TYPE_NEIGHBOUR_MAP) return;
+    auto result = maps.onMapRecv(self_id, p->payload, p->payload_len, p->getSNR(), 8, uptimeSecs());
+    if (result == NeighbourMaps::UNKNOWN_SENDER) map_sender_unknown = true;
+  }
+  void onAdvertRecv(mesh::Packet* p, const mesh::Identity& id, uint32_t ts, const uint8_t* data, size_t len) override {
+    if (relay && p->getPathHashCount() == 0) {
+      AdvertDataParser parser(data, len);
+      if (parser.isValid() && parser.getType() == ADV_TYPE_REPEATER) maps.heard(id.pub_key, p->getSNR(), 8, uptimeSecs());
+    }
+    BaseChatMesh::onAdvertRecv(p, id, ts, data, len);
+  }
+#endif
 #ifdef ENABLE_V2
   using BaseChatMesh::v2_stats;
   using BaseChatMesh::usesV2;
@@ -134,6 +196,24 @@ API int node_sending(Node* n, uint8_t* dest) {
 API void node_sent(Node* n) { n->Edges::radio.busy = false; }
 API int node_queue(Node* n) { return n->Edges::pool.getOutboundTotal(); }
 API void node_advert(Node* n, const char* name) { n->sendFlood(n->createSelfAdvert(name)); }
+API void node_repeater_advert(Node* n, const char* name) {
+  uint8_t data[MAX_ADVERT_DATA_SIZE];
+  AdvertDataBuilder builder(ADV_TYPE_REPEATER, name);
+  uint8_t len = builder.encodeTo(data);
+  n->sendZeroHop(n->createAdvert(n->self_id, data, len));
+}
+#ifdef NEIGHBOUR_MAPS
+API void node_set_relaying(Node* n, int cancel_copies, int quiet_copies) { n->cancel_copies = cancel_copies; n->quiet_copies = quiet_copies; }
+API void node_set_automatic(Node* n, int on) { n->automatic = on; }
+API int node_dependents(Node* n) { return n->dependents.count(n->uptimeSecs()); }
+API int node_spare(Node* n) { return n->dependents.getSpareDecibels(n->uptimeSecs()); }
+API int node_send_notice(Node* n) { return n->sendNotice(); }
+API void node_receive_snr(Node* n, float snr) { n->Edges::radio.snr = snr; }
+API int node_is_quiet(Node* n) { return n->Edges::radio.quiet; }
+API void node_send_map(Node* n) { n->sendMap(); }
+API int node_detours(Node* n) { return n->detours; }
+API void node_format_maps(Node* n, char* dest) { n->maps.format(dest, 250, n->uptimeSecs()); }
+#endif
 API int node_event(Node* n, char* dest) {
   if (n->events.empty()) return 0;
   strcpy(dest, n->events.front().c_str());

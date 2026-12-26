@@ -510,6 +510,40 @@ mesh::Packet* BaseChatMesh::composeMsgPacket(const ContactInfo& recipient, uint3
   return createDatagram(PAYLOAD_TYPE_TXT_MSG, recipient.id, recipient.getSharedSecret(self_id), temp, len);
 }
 
+#ifdef ADAPTIVE_RETRY
+// Repeaters retry every hop themselves, so when a whole attempt fails on a known route, the route is probably broken.  Then look for a
+// new one right away.  If that fails too, there may be no other, so take turns.  A message still floods at most twice, unless the app
+// has cleared the route.
+bool BaseChatMesh::shouldFlood(const ContactInfo& to, uint32_t timestamp, uint8_t attempt, uint8_t& floods) {
+  RecentSend* r = NULL;
+  for (int i = 0; attempt > 0 && i < 4 && !r; i++) {
+    if (recent_sends[i].timestamp == timestamp && memcmp(recent_sends[i].contact, to.id.pub_key, 4) == 0) r = &recent_sends[i];
+  }
+  bool first = r == NULL;
+  if (first) {
+    r = &recent_sends[next_recent_send];
+    next_recent_send = (next_recent_send + 1) % 4;
+    memcpy(r->contact, to.id.pub_key, 4);
+    r->timestamp = timestamp;
+    r->route = 0;
+    r->floods = 0;
+  }
+
+  uint16_t route = 0;
+  if (to.out_path_len != OUT_PATH_UNKNOWN) {
+    route = 1 + to.out_path_len;
+    for (int i = 0; i < (to.out_path_len & 63) * ((to.out_path_len >> 6) + 1); i++) route = route * 31 + to.out_path[i];
+    if (route == 0) route = 1;
+  }
+  bool flood = route == 0 || (!first && route == r->route && !r->flooded_last && r->floods < 2);
+  if (flood) r->floods++;
+  r->flooded_last = flood;
+  if (route) r->route = route;
+  floods = r->floods;
+  return flood;
+}
+#endif
+
 int  BaseChatMesh::sendMessage(const ContactInfo& recipient, uint32_t timestamp, uint8_t attempt, const char* text, uint32_t& expected_ack, uint32_t& est_timeout) {
 #ifdef ENABLE_V2
   // 'recipient' may be a copy, but the counters are in the original
@@ -523,9 +557,14 @@ int  BaseChatMesh::sendMessage(const ContactInfo& recipient, uint32_t timestamp,
   uint32_t t = _radio->getEstAirtimeFor(pkt->getRawLength());
 
   int rc;
+  uint8_t floods = 1;
+#ifdef ADAPTIVE_RETRY
+  if (shouldFlood(recipient, timestamp, attempt, floods)) {
+#else
   if (recipient.out_path_len == OUT_PATH_UNKNOWN) {
+#endif
     sendFloodScoped(recipient, pkt);
-    txt_send_timeout = futureMillis(est_timeout = calcFloodTimeoutMillisFor(t));
+    txt_send_timeout = futureMillis(est_timeout = calcFloodTimeoutMillisFor(t) * (floods > 1 ? 2 : 1));
     rc = MSG_SEND_SENT_FLOOD;
   } else {
     sendDirect(pkt, recipient.out_path, recipient.out_path_len);

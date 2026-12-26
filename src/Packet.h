@@ -59,6 +59,10 @@ public:
                               // of an ACK-producing direct packet (e.g. TXT_MSG). Allows exactly
                               // one ACK-cancellable resend from resendPacket(); not wire-serialized.
   uint8_t _copies;   // further copies heard while this relay waits in the send queue
+  uint32_t _queued_at;       // runtime-only: when this relay was put in the send queue
+  uint8_t _detours;          // runtime-only: how often this node has replaced a silent next hop
+  bool _quiet;               // runtime-only: send with little power, for people close to this repeater who hear no other
+  bool _wants_detour;        // runtime-only: all resends are used up, this is the last wait for the next hop
 
   /**
    * \brief calculate the hash of payload + type (and path_len for TRACE) and cache it.

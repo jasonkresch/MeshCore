@@ -226,6 +226,7 @@ class Dispatcher {
   bool  prev_isrecv_mode;
   uint32_t n_sent_flood, n_sent_direct;
   uint32_t n_recv_flood, n_recv_direct;
+  uint32_t n_sent_quiet;
   uint32_t n_resent_direct;  // subset of n_sent_direct that were resend TXs (sending_attempts>0)
   unsigned long tx_budget_ms;
   float tx_budget_carry;
@@ -308,6 +309,30 @@ protected:
    */
   virtual uint8_t getMaxResendAttempts() const { return 2; }
 
+  /**
+   * \returns  how often a node may replace a silent next hop of one direct packet (0 = never)
+   */
+  virtual uint8_t getMaxDetours() const { return 0; }
+  /**
+   * \brief  The next hop has not passed the packet on, after all resends.  Put another repeater in its place in the path.
+   * \returns  false if there is none, then the packet is dropped
+   */
+  virtual bool findDetour(Packet* packet) { return false; }
+
+  /**
+   * \returns  milliseconds after which a relay of a group message is not worth sending any more (0 = always send)
+   */
+  virtual uint32_t getMaxGroupRelayAge() const { return 0; }
+
+  /**
+   * \returns  true to send a relay that is not needed (any more) with little power, instead of not at all.  Somebody in a house below
+   *           this repeater may hear no other one, and has no way to say so.  From afar, such a copy is hardly noticed.
+   */
+  virtual bool isSendingQuietCopies() const { return false; }
+  virtual bool mayLeaveOutRelays() const { return true; }     // false if somebody depends on them, and is too far away for that
+  virtual void setQuiet(bool quiet) { }     // little transmit power, or back to normal
+  bool settleBeforeSend(Packet* pending, uint32_t now);
+
   // Per-next-hop echo feedback (see RESEND_FEEDBACK_*). noteResendTransmitted() is called when a
   // resend went on air, noteResendEcho() when a queued resend was cancelled because a downstream
   // forward was overheard. resendAttemptsAllowed() is what resendPacket() uses instead of
@@ -347,6 +372,7 @@ public:
   float getChannelLoad() const;   // share of about the last minute filled by packets heard, 0..1
   uint32_t getNumSentFlood() const { return n_sent_flood; }
   uint32_t getNumSentDirect() const { return n_sent_direct; }
+  uint32_t getNumSentQuiet() const { return n_sent_quiet; }    // subset of flood
   uint32_t getNumRecvFlood() const { return n_recv_flood; }
   uint32_t getNumRecvDirect() const { return n_recv_direct; }
   // resend TXs (subset of n_sent_direct): direct-route transmissions with sending_attempts>0, i.e.
@@ -354,7 +380,7 @@ public:
   // forwards are flagged no_retry (Mesh.cpp) and count as first sends.
   uint32_t getNumResentDirect() const { return n_resent_direct; }
   void resetStats() {
-    n_sent_flood = n_sent_direct = n_recv_flood = n_recv_direct = n_resent_direct = 0;
+    n_sent_flood = n_sent_direct = n_recv_flood = n_recv_direct = n_resent_direct = n_sent_quiet = 0;
     _err_flags = 0;
   }
 

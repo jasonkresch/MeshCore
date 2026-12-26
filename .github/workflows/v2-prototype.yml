@@ -65,7 +65,7 @@ jobs:
 
       - name: Build
         env:
-          FIRMWARE_VERSION: v1.19.0-v2test1
+          FIRMWARE_VERSION: v1.19.0-v2test2
           PLATFORMIO_BUILD_FLAGS: -fstack-usage
         run: |
           mkdir -p out

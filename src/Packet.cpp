@@ -17,6 +17,9 @@ Packet::Packet() {
   sending_attempts = 0;
   no_retry = false;
   final_hop_ack_resend = false;
+  _detours = 0;
+  _wants_detour = false;
+  _quiet = false;
 }
 
 bool Packet::isValidPathLen(uint8_t path_len) {

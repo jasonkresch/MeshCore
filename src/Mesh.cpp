@@ -475,7 +475,7 @@ direct_path_done:
 // from someone else.  Works before the duplicate check, which would discard these copies.
 void Mesh::cancelRedundantRelay(const Packet* pkt) {
   uint8_t limit = getRelayCancelCopies();
-  if (limit == 0) return;
+  if (limit == 0 || !mayLeaveOutRelays()) return;
 
   for (int i = 0; i < _mgr->getOutboundTotal(); i++) {
     Packet* q = _mgr->getOutboundByIdx(i);
@@ -483,9 +483,14 @@ void Mesh::cancelRedundantRelay(const Packet* pkt) {
     if (q->getPayloadType() != pkt->getPayloadType() || q->payload_len != pkt->payload_len
       || memcmp(q->payload, pkt->payload, pkt->payload_len) != 0) continue;
 
-    if (++q->_copies >= limit) {
+    if (++q->_copies >= limit && !q->_quiet) {
       _mgr->removeOutboundByIdx(i);
-      releasePacket(q);
+      if (isSendingQuietCopies()) {
+        q->_quiet = true;
+        sendPacket(q, 20, getRetransmitDelay(q));     // everything else goes first
+      } else {
+        releasePacket(q);
+      }
     }
     return;
   }
@@ -544,7 +549,11 @@ DispatcherAction Mesh::routeRecvPacket(Packet* packet) {
 
     if (isThinningGroupFloods()) {
       // n == 0: we heard the sender itself, and may be the only repeater that did, so never thin those out
-      if (n > 0 && isGroupFlood(packet) && _rng->nextInt(0, 1000) < groupRelayDropPerMille(getChannelLoad())) return ACTION_RELEASE;
+      if (n > 0 && isGroupFlood(packet) && mayLeaveOutRelays() && _rng->nextInt(0, 1000) < groupRelayDropPerMille(getChannelLoad())) {
+        if (!isSendingQuietCopies()) return ACTION_RELEASE;
+        packet->_quiet = true;
+        return ACTION_RETRANSMIT_DELAYED(20, getRetransmitDelay(packet));
+      }
       return ACTION_RETRANSMIT_DELAYED(isUrgentFlood(packet) ? 1 : 10 + n, getRetransmitDelay(packet));
     }
 

@@ -1,4 +1,5 @@
 #include "Dispatcher.h"
+#include <helpers/RoutingPolicy.h>
 
 #if MESH_PACKET_LOGGING
   #include <Arduino.h>
@@ -23,7 +24,7 @@ namespace mesh {
 void Dispatcher::begin() {
   n_sent_flood = n_sent_direct = 0;
   n_recv_flood = n_recv_direct = 0;
-  n_resent_direct = 0;
+  n_resent_direct = n_sent_quiet = 0;
   _err_flags = 0;
   radio_nonrx_start = _ms->getMillis();
   memset(_resend_feedback, 0, sizeof(_resend_feedback));
@@ -123,6 +124,10 @@ void Dispatcher::loop() {
       }
 
       _radio->onSendFinished();
+      if (outbound->_quiet) {
+        setQuiet(false);
+        n_sent_quiet++;
+      }
       logTx(outbound, 2 + outbound->getPathByteLen() + outbound->payload_len);
       if (outbound->isRouteFlood()) {
         n_sent_flood++;
@@ -142,6 +147,7 @@ void Dispatcher::loop() {
       MESH_DEBUG_PRINTLN("%s Dispatcher::loop(): WARNING: outbound packed send timed out!", getLogDateTime());
 
       _radio->onSendFinished();
+      if (outbound->_quiet) setQuiet(false);
       logTxFail(outbound, 2 + outbound->getPathByteLen() + outbound->payload_len);
 
       releasePacket(outbound);  // return to pool
@@ -293,6 +299,7 @@ void Dispatcher::processRecvPacket(Packet* pkt) {
     uint8_t priority = (action >> 24) - 1;
     uint32_t _delay = action & 0xFFFFFF;
 
+    pkt->_queued_at = _ms->getMillis();
     _mgr->queueOutbound(pkt, priority, futureMillis(_delay));
   }
 }
@@ -325,6 +332,7 @@ void Dispatcher::checkSend() {
   // can still overhear the downstream forward → resend cancellation. First sends keep
   // the CAD-based carrier sense (collision avoidance worth the momentary deafness).
   Packet* pending = _mgr->peekNextOutbound(now);
+  if (pending && settleBeforeSend(pending, now)) return;
   // The count of the busy channel belongs to this one packet. If another packet is at the head
   // now (the earlier one was cancelled while waiting at the gate, or this one is due and comes
   // first), it starts its own count: the time the other one waited is not its own.
@@ -405,8 +413,10 @@ void Dispatcher::checkSend() {
 
       uint32_t max_airtime = _radio->getEstAirtimeFor(len)*3/2;
       outbound_start = _ms->getMillis();
+      if (outbound->_quiet) setQuiet(true);
       bool success = _radio->startSendRaw(raw, len);
       if (!success) {
+        if (outbound->_quiet) setQuiet(false);
         MESH_DEBUG_PRINTLN("%s Dispatcher::loop(): ERROR: send start failed!", getLogDateTime());
 
         logTxFail(outbound, outbound->getRawLength());
@@ -430,6 +440,32 @@ void Dispatcher::checkSend() {
     #endif
     }
   }
+}
+
+// Handles packets at the head of the queue that are not to be sent as they are.  Returns true if 'pending' was one of them.
+bool Dispatcher::settleBeforeSend(Packet* pending, uint32_t now) {
+  if (pending->_wants_detour) {
+    _mgr->getNextOutbound(now);     // same 'now' as the peek: this is 'pending'
+    if (findDetour(pending)) {      // a new next hop, so everything begins again
+      pending->_wants_detour = false;
+      pending->_detours++;
+      pending->sending_attempts = 0;
+      _mgr->queueOutbound(pending, 0, now);
+    } else {
+      releasePacket(pending);
+    }
+    return true;
+  }
+  if (getMaxGroupRelayAge() && mayLeaveOutRelays() && isGroupFlood(pending) && pending->getPathHashCount() > 0 && now - pending->_queued_at > getMaxGroupRelayAge()) {
+    if (isSendingQuietCopies() && now - pending->_queued_at <= 5*getMaxGroupRelayAge()) {
+      pending->_quiet = true;
+      return false;
+    }
+    _mgr->getNextOutbound(now);
+    releasePacket(pending);         // most people have it by now, and newer packets are waiting
+    return true;
+  }
+  return false;
 }
 
 Packet* Dispatcher::obtainNewPacket() {
@@ -515,6 +551,15 @@ bool Dispatcher::resendPacket(mesh::Packet *packet) {
     uint32_t packet_airtime_ms = _radio->getEstAirtimeFor(packet->getPathByteLen() + packet->payload_len + 2);
     uint32_t cancel_window = resendWindowFor((uint16_t)packet_airtime_ms, packet->sending_attempts);
     _mgr->queueOutbound(packet, 1, futureMillis((int)cancel_window));
+    return true;
+  }
+
+  // The last resend has gone out.  Wait once more for the next hop, and then look for a way around it.
+  if (packet->isRouteDirect() && packet->getPathHashCount() > 1 && packet->sending_attempts > 0 && packet->_detours < getMaxDetours()
+      && packet->getPayloadType() != PAYLOAD_TYPE_TRACE) {
+    uint32_t airtime = _radio->getEstAirtimeFor(packet->getPathByteLen() + packet->payload_len + 2);
+    packet->_wants_detour = true;
+    _mgr->queueOutbound(packet, 1, futureMillis((int)resendWindowFor((uint16_t)airtime, packet->sending_attempts)));
     return true;
   }
 
