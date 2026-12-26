@@ -4,7 +4,7 @@ set -euo pipefail
 here="$(cd "$(dirname "$0")" && pwd)"
 tree="$1"; out="$2"; shift 2
 v2=()
-if [[ -f "$tree/src/helpers/BaseChatMeshV2.cpp" ]]; then v2=("$tree/src/helpers/BaseChatMeshV2.cpp"); fi
+if [[ -f "$tree/src/helpers/BaseChatMeshV2.cpp" ]]; then v2=("$tree"/src/helpers/{BaseChatMeshV2,Dependents,NeighbourMaps}.cpp); fi
 objects="$(mktemp -d)"
 trap 'rm -rf "${objects:?}"' EXIT
 (cd "$objects" && gcc -O1 -g -w -fPIC -fvisibility=hidden -c "$tree"/lib/ed25519/*.c)

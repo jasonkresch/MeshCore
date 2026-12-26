@@ -95,6 +95,19 @@ class BaseChatMesh : public mesh::Mesh {
   void noteV2Caps(ContactInfo& contact, uint16_t caps);
 #endif
 
+#ifdef ADAPTIVE_RETRY
+  // The latest messages, to recognise further attempts at them
+  struct RecentSend {
+    uint8_t contact[4];
+    uint32_t timestamp;       // as given by the app, which repeats it for every attempt
+    uint16_t route;           // checksum of the route that was last tried, 0 = none
+    uint8_t floods;
+    bool flooded_last;
+  } recent_sends[4] = {};
+  int next_recent_send = 0;
+  bool shouldFlood(const ContactInfo& to, uint32_t timestamp, uint8_t attempt, uint8_t& floods);
+#endif
+
   mesh::Packet* composeMsgPacket(const ContactInfo& recipient, uint32_t timestamp, uint8_t attempt, const char *text, uint32_t& expected_ack);
   void sendAckTo(const ContactInfo& dest, const uint8_t* ack_hash, uint8_t ack_len=4);
 

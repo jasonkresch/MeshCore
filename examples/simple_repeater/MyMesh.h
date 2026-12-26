@@ -29,6 +29,12 @@
 #define WITH_BRIDGE
 #endif
 
+#ifdef NEIGHBOUR_MAPS
+  #include <helpers/NeighbourMaps.h>
+#endif
+#ifdef ADAPTIVE_RELAY
+  #include <helpers/Dependents.h>
+#endif
 #include <helpers/AdvertDataHelpers.h>
 #include <helpers/ArduinoHelpers.h>
 #include <helpers/ClientACL.h>
@@ -77,7 +83,7 @@ struct NeighbourInfo {
 #endif
 
 #ifndef FIRMWARE_VERSION
-  #define FIRMWARE_VERSION   "v1.19.0-v2test1"
+  #define FIRMWARE_VERSION   "v1.19.0-v2test2"
 #endif
 
 #define PACKET_LOG_FILE  "/packet_log"
@@ -108,6 +114,17 @@ class MyMesh : public mesh::Mesh, public CommonCLICallbacks {
 #if MAX_NEIGHBOURS
   NeighbourInfo neighbours[MAX_NEIGHBOURS];
 #endif
+#ifdef ADAPTIVE_RELAY
+  Dependents dependents;
+#endif
+#ifdef NEIGHBOUR_MAPS
+  NeighbourMaps maps;
+  unsigned long next_map = 0, next_map_discover = 0;
+  bool map_sender_unknown = false;
+  uint32_t n_detours = 0;
+  void sendNeighbourMap();
+#endif
+  uint32_t uptimeSecs() const { return _ms->getMillis() / 1000; }
   CayenneLPP telemetry;
   unsigned long set_radio_at, revert_radio_at;
   float pending_freq;
@@ -144,6 +161,11 @@ protected:
   bool allowPacketForward(const mesh::Packet* packet) override;
 #ifdef ADAPTIVE_RELAY
   bool isThinningGroupFloods() const override { return true; }
+  uint32_t getMaxGroupRelayAge() const override { return 6000; }
+  bool isSendingQuietCopies() const override { return _prefs.relay_cancel != RELAY_CANCEL_ON; }
+  bool mayLeaveOutRelays() const override { return _prefs.relay_cancel == RELAY_CANCEL_ON || getQuietReduction() > 0; }
+  int getQuietReduction() const;    // dB
+  void setQuiet(bool quiet) override;
 #endif
   const char* getLogDateTime() override;
   void logRxRaw(float snr, float rssi, const uint8_t raw[], int len) override;
@@ -168,6 +190,10 @@ protected:
   }
   bool isResendChannelActive() override;   // non-invasive resend LBT (preamble/RSSI, no CAD)
 
+#ifdef NEIGHBOUR_MAPS
+  uint8_t getMaxDetours() const override { return 2; }
+  bool findDetour(mesh::Packet* packet) override;
+#endif
 #ifdef RELAY_NEWER_VERSIONS
   bool isRelayingNewerVersions() const override { return !_prefs.disable_fwd; }
 #endif

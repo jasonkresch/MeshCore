@@ -112,7 +112,29 @@ void MyMesh::putNeighbour(const mesh::Identity &id, uint32_t timestamp, float sn
   neighbour->heard_timestamp = getRTCClock()->getCurrentTime();
   neighbour->snr = (int8_t)(snr * 4);
 #endif
+#ifdef NEIGHBOUR_MAPS
+  maps.heard(id.pub_key, snr, _prefs.sf, uptimeSecs());
+#endif
 }
+
+#ifdef NEIGHBOUR_MAPS
+#ifndef MAP_INTERVAL_SECS
+  #define MAP_INTERVAL_SECS   1800     // average.  Zero-hop, so nobody relays it
+#endif
+
+void MyMesh::sendNeighbourMap() {
+  uint8_t data[NeighbourMaps::MAX_SIZE];
+  int len = maps.createMap(self_id, getRTCClock()->getCurrentTimeUnique(), uptimeSecs(), data);
+  mesh::Packet* pkt = len ? createControlData(data, len) : NULL;
+  if (pkt) sendZeroHop(pkt);
+}
+
+bool MyMesh::findDetour(mesh::Packet* packet) {
+  if (!maps.findDetour(self_id, packet, uptimeSecs())) return false;
+  n_detours++;
+  return true;
+}
+#endif
 
 uint8_t MyMesh::handleLoginReq(const mesh::Identity& sender, const uint8_t* secret, uint32_t sender_timestamp, const uint8_t* data, bool is_flood) {
   ClientInfo* client = NULL;
@@ -740,6 +762,12 @@ bool MyMesh::isResendChannelActive() {
 }
 
 mesh::DispatcherAction MyMesh::onRecvPacket(mesh::Packet* pkt) {
+#ifdef NEIGHBOUR_MAPS
+  if (pkt->isRouteFlood()) maps.heardFlood(pkt, _prefs.sf, uptimeSecs());
+#endif
+#ifdef ADAPTIVE_RELAY
+  if (pkt->isRouteFlood()) dependents.onFloodRecv(pkt, self_id, (int)(pkt->getSNR() + 2.5f*(_prefs.sf - 4)), uptimeSecs());
+#endif
   if (pkt->getRouteType() == ROUTE_TYPE_TRANSPORT_FLOOD) {
     recv_pkt_region = region_map.findMatch(pkt, REGION_DENY_FLOOD);
   } else if (pkt->getRouteType() == ROUTE_TYPE_FLOOD) {
@@ -1034,6 +1062,17 @@ void MyMesh::onControlDataRecv(mesh::Packet* packet) {
     }
     putNeighbour(id, rtc_clock.getCurrentTime(), packet->getSNR());
   }
+#ifdef ADAPTIVE_RELAY
+  else if (packet->payload[0] == CTL_TYPE_ONLY_HEARS_YOU) {
+    dependents.onNotice(packet->payload, packet->payload_len, self_id, uptimeSecs());
+  }
+#endif
+#ifdef NEIGHBOUR_MAPS
+  else if (packet->payload[0] == CTL_TYPE_NEIGHBOUR_MAP) {
+    auto result = maps.onMapRecv(self_id, packet->payload, packet->payload_len, packet->getSNR(), _prefs.sf, uptimeSecs());
+    if (result == NeighbourMaps::UNKNOWN_SENDER) map_sender_unknown = true;      // loop() then asks for the public keys around us
+  }
+#endif
 }
 
 void MyMesh::sendNodeDiscoverReq() {
@@ -1269,6 +1308,23 @@ void MyMesh::dumpLogFile() {
   }
 }
 
+#ifdef ADAPTIVE_RELAY
+#define MIN_TX_POWER   -9     // dBm, of the SX126x.  Enough for a house below the antenna, and hardly noticed a few hundred metres away
+
+// By how much a relay that others have made too can be weaker than usual
+int MyMesh::getQuietReduction() const {
+  int most = _prefs.tx_power_dbm - MIN_TX_POWER;
+  if (_prefs.relay_cancel == RELAY_CANCEL_OFF) return 0;
+  if (_prefs.relay_cancel != RELAY_CANCEL_AUTO) return most;
+  int spare = dependents.getSpareDecibels(uptimeSecs());
+  return spare < 6 ? 0 : spare < most ? spare : most;       // not worth it for a few dB
+}
+
+void MyMesh::setQuiet(bool quiet) {
+  radio_driver.setTxPower(_prefs.tx_power_dbm - (quiet ? getQuietReduction() : 0));
+}
+#endif
+
 void MyMesh::setTxPower(int8_t power_dbm) {
   radio_driver.setTxPower(power_dbm);
 }
@@ -1471,6 +1527,23 @@ void MyMesh::handleCommand(uint32_t sender_timestamp, char *command, char *reply
       Serial.printf("\n");
     }
     reply[0] = 0;
+#ifdef ADAPTIVE_RELAY
+  } else if (strcmp(command, "get relay.cancel") == 0) {
+    static const char* const names[] = {"auto", "on", "quiet", "off"};
+    sprintf(reply, "> %s, %d depend on us, power %d dBm, sent quietly %lu", names[_prefs.relay_cancel & 3], dependents.count(uptimeSecs()),
+      _prefs.tx_power_dbm - getQuietReduction(), (unsigned long)getNumSentQuiet());
+  } else if (memcmp(command, "set relay.cancel ", 17) == 0) {
+    const char* v = &command[17];
+    int mode = strcmp(v, "auto") == 0 ? RELAY_CANCEL_AUTO : strcmp(v, "on") == 0 ? RELAY_CANCEL_ON : strcmp(v, "quiet") == 0 ? RELAY_CANCEL_QUIET
+             : strcmp(v, "off") == 0 ? RELAY_CANCEL_OFF : -1;
+    if (mode < 0) {
+      strcpy(reply, "Error, must be: auto, on, quiet, or off");
+    } else {
+      _prefs.relay_cancel = mode;
+      savePrefs();
+      strcpy(reply, "OK");
+    }
+#endif
   } else if (memcmp(command, "discover.neighbors", 18) == 0) {
     const char* sub = command + 18;
     while (*sub == ' ') sub++;
@@ -1480,6 +1553,15 @@ void MyMesh::handleCommand(uint32_t sender_timestamp, char *command, char *reply
       sendNodeDiscoverReq();
       strcpy(reply, "OK - Discover sent");
     }
+#ifdef NEIGHBOUR_MAPS
+  } else if (strcmp(command, "get maps") == 0) {      // dB above the weakest signal: how we hear a neighbour, and how it hears us
+    maps.format(reply, 150, uptimeSecs());
+  } else if (strcmp(command, "get detours") == 0) {
+    sprintf(reply, "> %lu", (unsigned long)n_detours);
+  } else if (strcmp(command, "send.map") == 0) {
+    sendNeighbourMap();
+    strcpy(reply, "OK - map sent");
+#endif
   } else{
     _cli.handleCommand(sender_timestamp, command, reply);  // common CLI commands
   }
@@ -1505,6 +1587,20 @@ void MyMesh::loop() {
 
     updateAdvertTimer(); // schedule next local advert
   }
+
+#ifdef NEIGHBOUR_MAPS
+  if (next_map == 0) {
+    next_map = futureMillis(getRNG()->nextInt(120, 600) * 1000);    // spread out, in case many restart together
+  } else if (millisHasNowPassed(next_map)) {
+    if (!_prefs.disable_fwd) sendNeighbourMap();
+    next_map = futureMillis(getRNG()->nextInt(MAP_INTERVAL_SECS*4/5, MAP_INTERVAL_SECS*6/5) * 1000);
+  }
+  if (map_sender_unknown && !_prefs.disable_fwd && (next_map_discover == 0 || millisHasNowPassed(next_map_discover))) {
+    map_sender_unknown = false;
+    next_map_discover = futureMillis(getRNG()->nextInt(3600, 7200) * 1000);
+    sendNodeDiscoverReq();
+  }
+#endif
 
   if (set_radio_at && millisHasNowPassed(set_radio_at)) { // apply pending (temporary) radio params
     set_radio_at = 0;                                     // clear timer

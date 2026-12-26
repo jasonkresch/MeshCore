@@ -130,9 +130,14 @@ int BaseChatMesh::sendV2Message(ContactInfo& to, uint32_t timestamp, uint8_t att
   v2_stats.sent++;
 
   uint32_t t = _radio->getEstAirtimeFor(pkt->getRawLength());
+  uint8_t floods = 1;
+#ifdef ADAPTIVE_RETRY
+  if (shouldFlood(to, timestamp, attempt, floods)) {
+#else
   if (to.out_path_len == OUT_PATH_UNKNOWN) {
+#endif
     sendFloodScoped(to, pkt);
-    txt_send_timeout = futureMillis(est_timeout = calcFloodTimeoutMillisFor(t));
+    txt_send_timeout = futureMillis(est_timeout = calcFloodTimeoutMillisFor(t) * (floods > 1 ? 2 : 1));
     return MSG_SEND_SENT_FLOOD;
   }
   sendDirect(pkt, to.out_path, to.out_path_len);

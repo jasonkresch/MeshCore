@@ -11,7 +11,7 @@
 #endif
 
 #ifndef FIRMWARE_VERSION
-#define FIRMWARE_VERSION "v1.19.0-v2test1"
+#define FIRMWARE_VERSION "v1.19.0-v2test2"
 #endif
 
 #if defined(NRF52_PLATFORM) || defined(STM32_PLATFORM)
@@ -67,6 +67,9 @@
 #endif
 
 #include <helpers/BaseChatMesh.h>
+#ifdef TELL_ONLY_REPEATER
+  #include <helpers/Dependents.h>
+#endif
 #include <helpers/TransportKeyStore.h>
 #include <helpers/MeshEventListener.h>
 
@@ -230,6 +233,10 @@ private:
   bool v2_tested = false;    // the cryptography gave the right results at start
 #endif
 
+#ifdef TELL_ONLY_REPEATER
+  RepeaterCensus census;
+  unsigned long next_census = 0;
+#endif
   DataStore* _store;
   NodePrefs _prefs;
   uint32_t pending_login;

@@ -498,6 +498,9 @@ void MyMesh::queueMessage(const ContactInfo &from, uint8_t txt_type, mesh::Packe
 bool MyMesh::filterRecvFloodPacket(mesh::Packet* packet) {
   // REVISIT: try to determine which Region (from transport_codes[1]) that Sender is indicating for replies/responses
   //    if unknown, fallback to finding Region from transport_codes[0], the 'scope' used by Sender
+#ifdef TELL_ONLY_REPEATER
+  census.onFloodRecv(packet, (int)(packet->getSNR() + 2.5f*(_prefs.sf - 4)));
+#endif
   return false;
 }
 
@@ -906,6 +909,20 @@ void MyMesh::onTraceRecv(mesh::Packet *packet, uint32_t tag, uint32_t auth_code,
   }
 }
 
+#ifdef ADAPTIVE_RETRY
+// Receipts take longer when the channel is busy, up to 2.6 times as long
+static uint32_t stretchFor(uint32_t millis, float channel_load) {
+  return millis * (1.0f + 2.0f * (channel_load > 0.8f ? 0.8f : channel_load));
+}
+uint32_t MyMesh::calcFloodTimeoutMillisFor(uint32_t pkt_airtime_millis) const {
+  return stretchFor(2000 + 45 * pkt_airtime_millis, getChannelLoad());
+}
+uint32_t MyMesh::calcDirectTimeoutMillisFor(uint32_t pkt_airtime_millis, uint8_t path_len) const {
+  // every link may need more than one try, and somewhere on the way there is usually one that does
+  uint32_t links = (path_len & 63) + 1;
+  return stretchFor(1000 + (7 * pkt_airtime_millis + 300) * links + (links > 1 ? mesh::resendWindowFor(pkt_airtime_millis, 1) : 0), getChannelLoad());
+}
+#else
 uint32_t MyMesh::calcFloodTimeoutMillisFor(uint32_t pkt_airtime_millis) const {
   return SEND_TIMEOUT_BASE_MILLIS + (FLOOD_SEND_TIMEOUT_FACTOR * pkt_airtime_millis);
 }
@@ -915,6 +932,7 @@ uint32_t MyMesh::calcDirectTimeoutMillisFor(uint32_t pkt_airtime_millis, uint8_t
          ((pkt_airtime_millis * DIRECT_SEND_PERHOP_FACTOR + DIRECT_SEND_PERHOP_EXTRA_MILLIS) *
           (path_hash_count + 1));
 }
+#endif
 
 void MyMesh::onSendTimeout() {}
 
@@ -2750,6 +2768,18 @@ void MyMesh::loop() {
     checkCLIRescueCmd();
 #endif
   }
+
+#ifdef TELL_ONLY_REPEATER
+  // Twice a day at most, not relayed by anybody, and only if there is just one repeater around
+  if (next_census == 0) next_census = futureMillis(600*1000);
+  if (millisHasNowPassed(next_census)) {
+    uint8_t data[RepeaterCensus::NOTICE_SIZE];
+    int len = census.createNotice(self_id, data);
+    mesh::Packet* pkt = len ? createControlData(data, len) : NULL;
+    if (pkt) sendZeroHop(pkt);
+    next_census = futureMillis(pkt ? getRNG()->nextInt(10*3600, 14*3600)*1000 : 600*1000);
+  }
+#endif
 
   // is there are pending dirty contacts write needed?
   if (dirty_contacts_expiry && millisHasNowPassed(dirty_contacts_expiry)) {
