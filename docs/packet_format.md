@@ -142,6 +142,13 @@ Examples:
 | `0x0E` | reserved                  | reserved                                     |
 | `0x0F` | `PAYLOAD_TYPE_RAW_CUSTOM` | Custom packet (raw bytes, custom encryption) |
 
+### Relaying newer versions
+
+A repeater built with `RELAY_NEWER_VERSIONS` relays packets whose payload version is newer than it knows. It reads only the
+header, transport codes, path length and path, so those keep the same layout in every version. It recognises repeats, and
+checks the region, by the last 8 bytes of the payload. In every newer version those bytes must identify the packet and must
+not be changed by relays.
+
 ### Payload Versions
 
 | Value  | Version | Description                                      |

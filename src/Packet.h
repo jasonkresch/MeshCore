@@ -35,6 +35,7 @@ namespace mesh {
 #define PAYLOAD_VER_2       0x01   // FUTURE (eg. 2-byte hashes, 4-byte MAC ??)
 #define PAYLOAD_VER_3       0x02   // FUTURE
 #define PAYLOAD_VER_4       0x03   // FUTURE
+#define NEWER_VER_ID_SIZE      8   // every newer version ends in 8 bytes that never change and identify the packet
 
 /**
  * \brief  The fundamental transmission unit.
@@ -82,6 +83,15 @@ public:
   bool isRetryMatch(const Packet* outbound) const;
 
   const char* getHashHex() const;
+
+  /**
+   * \brief  the bytes that identify this packet: the payload, or for versions newer than ours only its
+   *         last NEWER_VER_ID_SIZE bytes, as relays may update what comes before those.
+   */
+  const uint8_t* getIdBytes(uint16_t& len) const {
+    len = getPayloadVer() > PAYLOAD_VER_1 && payload_len > NEWER_VER_ID_SIZE ? NEWER_VER_ID_SIZE : payload_len;
+    return &payload[payload_len - len];
+  }
 
   /**
    * \returns  one of ROUTE_ values

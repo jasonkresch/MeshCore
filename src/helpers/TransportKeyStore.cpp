@@ -7,7 +7,9 @@ uint16_t TransportKey::calcTransportCode(const mesh::Packet* packet) const {
   sha.resetHMAC(key, sizeof(key));
   uint8_t type = packet->getPayloadType();
   sha.update(&type, 1);
-  sha.update(packet->payload, packet->payload_len);
+  uint16_t id_len;
+  const uint8_t* id = packet->getIdBytes(id_len);
+  sha.update(id, id_len);
   sha.finalizeHMAC(key, sizeof(key), &code, 2);
   if (code == 0) {     // reserve codes 0000 and FFFF
     code++;
