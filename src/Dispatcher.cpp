@@ -69,6 +69,16 @@ void Dispatcher::updateTxBudget() {
   }
 }
 
+// A running total of the airtime heard, which fades with a time constant of one minute.  Needs no history of packets.
+float Dispatcher::getChannelLoad() const {
+  return channel_load * expf(-(float)(_ms->getMillis() - last_load_update) / 60000.0f);
+}
+
+void Dispatcher::addChannelLoad(uint32_t air_time) {
+  channel_load = getChannelLoad() + air_time / 60000.0f;
+  last_load_update = _ms->getMillis();
+}
+
 int Dispatcher::calcRxDelay(float score, uint32_t air_time) const {
   return (int) ((pow(10, 0.85f - score) - 1.0) * air_time);
 }
@@ -266,6 +276,7 @@ void Dispatcher::checkRecv() {
     }
     #endif
     logRx(pkt, pkt->getRawLength(), score);   // hook for custom logging
+    addChannelLoad(air_time);
 
     if (pkt->isRouteFlood()) {
       n_recv_flood++;

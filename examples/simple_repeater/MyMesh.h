@@ -142,6 +142,9 @@ protected:
   }
 
   bool allowPacketForward(const mesh::Packet* packet) override;
+#ifdef ADAPTIVE_RELAY
+  bool isThinningGroupFloods() const override { return true; }
+#endif
   const char* getLogDateTime() override;
   void logRxRaw(float snr, float rssi, const uint8_t raw[], int len) override;
 
