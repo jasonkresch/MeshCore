@@ -1,0 +1,79 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Flash the MeshCore v2 prototype</title>
+<meta name="description" content="Installs the experimental MeshCore version 2 firmware on a RAK4631 from the browser.">
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'%3E%3Crect width='16' height='16' rx='3' fill='%230a1a4a'/%3E%3Cpath d='M3 13 7 3M8 9l2.4-6M10.4 13 12 9' stroke='%23ffd92e' stroke-width='1.8'/%3E%3C/svg%3E">
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<header>
+  <h1>Flash a RAK4631 with the MeshCore v2 prototype</h1>
+  <p class="lead">An experiment in better encryption and retries for MeshCore. It is not a MeshCore release, and nobody has reviewed the encryption yet, so don't rely on it.</p>
+  <p class="links"><a id="guide" href="https://github.com/jasonkresch/MeshCore/blob/v2-prototype/docs/v2_test_guide.md">Test guide</a> <a href="https://github.com/jasonkresch/MeshCore/tree/v2-prototype">Source code</a> <a href="https://flasher.meshcore.io">Official MeshCore flasher</a></p>
+</header>
+
+<main>
+  <p id="unsupported" class="notice" hidden>This browser can't talk to USB devices. Open this page in Chrome or Edge on a computer, or <a class="uf2" href="#">download the file</a> and install it by hand as the <a href="https://github.com/jasonkresch/MeshCore/blob/v2-prototype/docs/v2_test_guide.md#installing-by-hand">guide</a> says.</p>
+
+  <section aria-labelledby="h-choose">
+    <h2 id="h-choose"><span>1</span> Choose what it will be</h2>
+    <div id="builds" role="radiogroup" aria-labelledby="h-choose"></div>
+    <p id="version" class="small"></p>
+  </section>
+
+  <section aria-labelledby="h-flash">
+    <h2 id="h-flash"><span>2</span> Flash it</h2>
+    <p>Attach the antenna, then connect the device by USB. Its contacts and settings stay as they are.</p>
+    <div class="row">
+      <button id="flash" class="primary" disabled>Flash</button>
+      <p id="status" role="status" aria-live="polite">Loading the list of firmware…</p>
+    </div>
+    <div id="fall" role="progressbar" aria-label="Firmware written" aria-valuemin="0" aria-valuemax="100" aria-valuenow="0"><canvas></canvas></div>
+    <p class="small">Each stroke is one 4 KB page of flash, drawn as the LoRa symbol for its contents.</p>
+    <details>
+      <summary>The device is not in the list</summary>
+      <p>Press its Reset button twice, quickly. A drive named RAK4631 should appear, and the device should then be in the list. If not, try another cable: some only charge.</p>
+      <p>You can also <a class="uf2" href="#">download the file</a> and copy it to that drive.</p>
+    </details>
+    <details>
+      <summary>It ran Meshtastic before</summary>
+      <p>Clear its storage first. Download <code>Flash_erase-nRF32_softdevice_v6.uf2</code> from the <a href="https://flasher.meshcore.io">official flasher</a>, press Reset twice, copy the file to the drive that appears, and wait for the device to restart.</p>
+    </details>
+  </section>
+
+  <section aria-labelledby="h-setup">
+    <h2 id="h-setup"><span>3</span> Set it up</h2>
+    <div id="setup-companion">
+      <p>Connect to it in the MeshCore app. The Bluetooth PIN is on its screen, or it is 123456. Give it a name, and check that the radio settings are the same on all your test devices. Then send a flood advert, which tells the others that it can read version 2.</p>
+      <p>To see what version 2 is doing, restart the device, hold its button within the first 8 seconds, and open the console below. Restart it again when you are done.</p>
+    </div>
+    <form id="setup-repeater" hidden>
+      <label>Name <input name="name" maxlength="31" autocomplete="off" required></label>
+      <label>New admin password <input name="password" type="password" maxlength="15" autocomplete="new-password" required></label>
+      <fieldset>
+        <legend>Radio, the same on all your test devices</legend>
+        <label>MHz <input name="freq" inputmode="decimal" value="917.525" required></label>
+        <label>Bandwidth, kHz <input name="bw" inputmode="decimal" value="62.5" required></label>
+        <label>Spreading factor <input name="sf" type="number" min="5" max="12" value="7" required></label>
+        <label>Coding rate <input name="cr" type="number" min="5" max="8" value="5" required></label>
+      </fieldset>
+      <button type="submit">Save to repeater</button>
+      <p class="small">The page sends these to the device over USB and nowhere else.</p>
+    </form>
+
+    <div id="console">
+      <div class="row">
+        <button id="connect" type="button">Open console</button>
+        <div id="shortcuts"></div>
+      </div>
+      <pre id="log" tabindex="0" aria-label="Console output" hidden></pre>
+      <form id="command" hidden><label for="line">Command</label> <input id="line" autocomplete="off" autocapitalize="off" spellcheck="false" maxlength="150"> <button>Send</button></form>
+    </div>
+  </section>
+</main>
+<script type="module" src="app.js"></script>
+</body>
+</html>

@@ -1,6 +1,7 @@
 name: Version 2 prototype
 
-# Runs the tests and builds the firmware files that docs/v2_test_guide.md is about.
+# Runs the tests, builds the firmware files that docs/v2_test_guide.md is about, and puts them into the branch 'flasher' together with
+# the web page that installs them. GitHub Pages serves that branch.
 
 on:
   push:
@@ -30,6 +31,12 @@ jobs:
         run: test/v2_storage/run.sh
 
       - uses: ./.github/actions/setup-build-environment
+
+      - name: The web flasher
+        run: |
+          pip install adafruit-nrfutil playwright
+          playwright install --with-deps chromium
+          test/flasher/run.sh
 
       - name: MeshCore's own unit tests
         run: pio test -e native -e native_kiss_modem
@@ -61,10 +68,34 @@ jobs:
       - name: Stack used by the functions that matter
         if: contains(matrix.environment, 'companion')
         run: |
-          find .pio/build -name '*.su' | xargs cat | grep -E 'V2|v2|mcv2|Dispatcher::(loop|checkRecv)|onRecvPacket|handleCmdFrame|checkSerialInterface|hkdf|SHA256|AES|lfs_|LittleFS|File::|saveContacts|onPeerDataRecv|encryptThenMAC|ed25519_key|queueMessage' \
+          find .pio/build -name '*.su' -print0 | xargs -0 cat | grep -E 'V2|v2|mcv2|Dispatcher::(loop|checkRecv)|onRecvPacket|handleCmdFrame|checkSerialInterface|hkdf|SHA256|AES|lfs_|LittleFS|File::|saveContacts|onPeerDataRecv|encryptThenMAC|ed25519_key|queueMessage' \
             | awk -F'\t' '{print $2 "\t" $1}' | sed 's/\t.*[/]/\t/' | sort -rn | head -70
 
       - uses: actions/upload-artifact@v7
         with:
           name: ${{ matrix.environment }}
           path: out
+
+  flasher:
+    needs: [tests, build]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v6
+
+      - uses: actions/download-artifact@v8
+        with:
+          path: built
+
+      - name: Put the page and the firmware into the branch 'flasher'
+        run: |
+          python3 flasher/assemble.py built site "$GITHUB_SHA"
+          cd site
+          git init --quiet --initial-branch flasher
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add --all
+          git commit --quiet -m "Version 2 prototype flasher, from ${GITHUB_SHA::8}"
+          # only the latest build is kept, so that the branch does not grow
+          git push --quiet --force "https://x-access-token:${{ github.token }}@github.com/${{ github.repository }}" flasher
