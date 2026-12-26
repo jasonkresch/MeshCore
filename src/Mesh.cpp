@@ -39,7 +39,25 @@ int Mesh::searchChannelsByHash(const uint8_t* hash, GroupChannel channels[], int
   return 0;  // not found
 }
 
+DispatcherAction Mesh::relayNewerVersion(Packet* pkt) {
+  // Uses only the route, which keeps the same layout in every version.  Repeats are recognised by the last 8 bytes, see
+  // Packet::getIdBytes(): a node that does know the version may have updated what comes before them.
+  if (pkt->isRouteFlood()) {
+    if (filterRecvFloodPacket(pkt) || _tables->wasSeen(pkt)) return ACTION_RELEASE;
+    _tables->markSeen(pkt);
+    return routeRecvPacket(pkt);
+  }
+  // no hops left: meant for whoever hears it, so not ours to pass on
+  if (pkt->getPathHashCount() == 0 || !self_id.isHashMatch(pkt->path, pkt->getPathHashSize())
+    || !allowPacketForward(pkt) || _tables->wasSeen(pkt)) return ACTION_RELEASE;
+  _tables->markSeen(pkt);
+  removeSelfFromPath(pkt);
+  return ACTION_RETRANSMIT_DELAYED(0, getDirectRetransmitDelay(pkt));
+}
+
 DispatcherAction Mesh::onRecvPacket(Packet* pkt) {
+  if (pkt->getPayloadVer() > PAYLOAD_VER_1) return relayNewerVersion(pkt);
+
   if (pkt->isRouteDirect() && pkt->getPayloadType() == PAYLOAD_TYPE_TRACE) {
     if (pkt->path_len < MAX_PATH_SIZE) {
       // The generic resend-cancel block further down is never reached for TRACE (this branch always

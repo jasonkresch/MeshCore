@@ -277,6 +277,11 @@ protected:
 
   virtual DispatcherAction onRecvPacket(Packet* pkt) = 0;
 
+  /**
+   * \returns  true to accept packets of a newer version than this firmware knows, so they can be relayed unread
+   */
+  virtual bool isRelayingNewerVersions() const { return false; }
+
   virtual void logRxRaw(float snr, float rssi, const uint8_t raw[], int len) { }   // custom hook
 
   virtual void logRx(Packet* packet, int len, float score) { }   // hooks for custom logging

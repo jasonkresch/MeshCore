@@ -160,6 +160,10 @@ protected:
     return _prefs.cad_enabled;
   }
   bool isResendChannelActive() override;   // non-invasive resend LBT (preamble/RSSI, no CAD)
+
+#ifdef RELAY_NEWER_VERSIONS
+  bool isRelayingNewerVersions() const override { return !_prefs.disable_fwd; }
+#endif
   int getAGCResetInterval() const override {
     return ((int)_prefs.agc_reset_interval) * 4000;   // milliseconds
   }

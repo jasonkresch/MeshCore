@@ -45,6 +45,7 @@ protected:
    * \brief  Decide what to do with received packet, ie. discard, forward, or hold
    */
   DispatcherAction routeRecvPacket(Packet* packet);
+  DispatcherAction relayNewerVersion(Packet* pkt);
 
   /**
    * \brief    Called _before_ the packet is dispatched to the on..Recv() methods.

@@ -49,17 +49,21 @@ int Packet::getRawLength() const {
 
 uint8_t *Packet::calculatePacketHash() const {
   const uint8_t t = getPayloadType();
+  // a newer version may use the type number of TRACE for something else
+  const bool is_trace = t == PAYLOAD_TYPE_TRACE && getPayloadVer() == PAYLOAD_VER_1;
   // The cached hash is only reused while its inputs are unchanged. path_len is one of them for
   // TRACE, and a TRACE hop appends an SNR (path_len++) after the dedup lookup of that hop.
   const bool cached = (memcmp(this->hash, ZERO_HASH, MAX_HASH_SIZE) != 0)
-                      && (t != PAYLOAD_TYPE_TRACE || hash_path_len == (uint8_t)path_len);
+                      && (!is_trace || hash_path_len == (uint8_t)path_len);
   if (!cached) {
     SHA256 sha;
     sha.update(&t, 1);
-    if (t == PAYLOAD_TYPE_TRACE) {
+    if (is_trace) {
       sha.update(&path_len, sizeof(path_len)); // CAVEAT: TRACE packets can revisit same node on return path
     }
-    sha.update(payload, payload_len);
+    uint16_t id_len;
+    const uint8_t* id = getIdBytes(id_len);
+    sha.update(id, id_len);
     sha.finalize((uint8_t *)this->hash, MAX_HASH_SIZE);
     hash_path_len = (uint8_t)path_len;
   }
@@ -74,14 +78,14 @@ const char* Packet::getHashHex() const {
 
 bool Packet::isRetryMatch(const Packet* outbound) const {
   // Only packets of the same payload type can be retries of each other.
-  if (this->getPayloadType() != outbound->getPayloadType()) return false;
+  if (this->getPayloadType() != outbound->getPayloadType() || this->getPayloadVer() != outbound->getPayloadVer()) return false;
 
   // TRACE packets append an SNR byte to path[] and increment path_len per hop.
   // A forwarded TRACE therefore has the same payload and a longer path with the
   // previous hop's path as a prefix. Accept any downstream hop, not just the
   // immediate next hop, so retries are canceled as soon as we overhear a later
   // forward of the same TRACE.
-  if (this->getPayloadType() == PAYLOAD_TYPE_TRACE) {
+  if (this->getPayloadType() == PAYLOAD_TYPE_TRACE && this->getPayloadVer() == PAYLOAD_VER_1) {
     if (this->payload_len != outbound->payload_len) return false;
     if (memcmp(this->payload, outbound->payload, this->payload_len) != 0) return false;
     if (this->path_len <= outbound->path_len) return false;
