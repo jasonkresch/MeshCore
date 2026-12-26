@@ -4,7 +4,7 @@
 //
 // DRAFT.  Not reviewed by anybody but its author.  For study, not for protecting real messages.
 //
-// AES, CTR mode, SHA-256, HKDF, constant-time comparison and wiping come from the Crypto library that MeshCore already links.  Only
+// AES, CTR mode, SHA-256, HKDF, field arithmetic, constant-time comparison and wiping come from the Crypto library that MeshCore already links.  Only
 // CMAC (RFC 4493) and S2V (RFC 5297) are written out here, because that library has neither.  V2SelfTest.h checks all of them against
 // published vectors, on the device.  Allocates nothing on the heap.
 //
@@ -15,6 +15,7 @@
 #include <AES.h>
 #include <CTR.h>
 #include <Crypto.h>
+#include <GF128.h>
 #include <HKDF.h>
 #include <SHA256.h>
 #include <stddef.h>
@@ -49,11 +50,12 @@ struct Keys {
 
 namespace detail {
 
-// Multiplication by x in GF(2^128), as CMAC and S2V need it
+// The doubling that CMAC and S2V need.  It is the one of EAX, which is built on CMAC too.
 inline void doubleBlock(uint8_t b[16]) {
-  uint8_t carry = b[0] >> 7;
-  for (int i = 0; i < 15; i++) b[i] = b[i] << 1 | b[i + 1] >> 7;
-  b[15] = b[15] << 1 ^ carry * 0x87;
+  uint32_t words[4];
+  memcpy(words, b, 16);
+  GF128::dblEAX(words);
+  memcpy(b, words, 16);
 }
 
 inline void xorInto(uint8_t* dest, const uint8_t* src, size_t len) { while (len--) *dest++ ^= *src++; }

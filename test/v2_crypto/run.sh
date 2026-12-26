@@ -10,7 +10,7 @@ trap 'rm -f "${out:?}"' EXIT
 include=(-I"$here/../v2_network/host") sources=()
 if [[ $# -gt 0 ]]; then
   lib="$(dirname "$(find "$1" -name AES128.cpp | head -1)")"
-  include=(-I"$lib") sources=("$lib"/{AES128,AESCommon,BlockCipher,CTR,Cipher,Crypto,HKDF,Hash,SHA256}.cpp)
+  include=(-I"$lib") sources=("$lib"/{AES128,AESCommon,BlockCipher,CTR,Cipher,Crypto,GF128,HKDF,Hash,SHA256}.cpp)
   echo "with the Crypto library"
 else
   echo "with the stand-ins"
