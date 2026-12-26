@@ -176,7 +176,7 @@ protected:
 #ifdef ENABLE_V2
   void onV2StateLoaded(const V2SavedState& state) override;
   bool getV2StateForSave(uint32_t& idx, V2SavedState& state) override;
-  bool isV2Enabled() const override { return !_prefs.v2_disabled; }
+  bool isV2Enabled() const override { return v2_tested && !_prefs.v2_disabled; }
   bool saveV2States() override;
   void onV2StateChanged() override;
 #endif
@@ -227,6 +227,7 @@ private:
 #ifdef ENABLE_V2
   bool handleV2Command(const char* command, char* reply);
   unsigned long dirty_v2_expiry = 0;
+  bool v2_tested = false;    // the cryptography gave the right results at start
 #endif
 
   DataStore* _store;

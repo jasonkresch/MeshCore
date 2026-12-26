@@ -20,14 +20,13 @@
 static V2_OWN_FRAME int openV2(const uint8_t* secret, const uint8_t* sender, const uint8_t* recipient, mcv2::Kind kind,
                                const uint8_t* fixed, size_t len, uint32_t& counter, uint8_t* text) {
   mcv2::Keys keys;
-  mcv2::messageKeys(keys, secret, sender, recipient);
-  return mcv2::open(keys, kind, fixed, len, counter, text);
+  return mcv2::messageKeys(keys, secret, sender, recipient) ? mcv2::open(keys, kind, fixed, len, counter, text) : 0;
 }
 
 // 'sender' and 'recipient' are those of the message that is confirmed
 static V2_OWN_FRAME void makeV2Receipt(const uint8_t* secret, const uint8_t* sender, const uint8_t* recipient, uint32_t counter, uint8_t* dest) {
   mcv2::Keys keys;
-  mcv2::messageKeys(keys, secret, sender, recipient);
+  mcv2::messageKeys(keys, secret, sender, recipient);     // not an invalid key, as a message was sealed or opened with it before
   mcv2::receipt(keys, counter, dest);
 }
 
@@ -79,9 +78,11 @@ mesh::Packet* BaseChatMesh::createV2Packet(ContactInfo& to, mcv2::Kind kind, uin
   if (pkt == NULL) return NULL;
 
   mcv2::Keys keys;
-  mcv2::messageKeys(keys, to.getSharedSecret(self_id), self_id.pub_key, to.id.pub_key);
   uint8_t* sealed = &pkt->payload[2];     // sealed in place, as the stack is only 4 KB on some boards
-  int sealed_len = mcv2::seal(keys, kind, to.id.pub_key, self_id.pub_key, counter, text, len, sealed);
+  int sealed_len = 0;
+  if (mcv2::messageKeys(keys, to.getSharedSecret(self_id), self_id.pub_key, to.id.pub_key)) {
+    sealed_len = mcv2::seal(keys, kind, to.id.pub_key, self_id.pub_key, counter, text, len, sealed);
+  }
   if (sealed_len == 0) {
     releasePacket(pkt);
     return NULL;
@@ -204,7 +205,7 @@ bool BaseChatMesh::onV2Receipt(mesh::Packet* packet, const uint8_t* receipt) {
 
     uint8_t expected[mcv2::RECEIPT_SIZE];
     makeV2Receipt(from->getSharedSecret(self_id), self_id.pub_key, from->id.pub_key, counter, expected);
-    if (!mcv2::detail::sameBytes(expected, receipt, sizeof(expected))) continue;
+    if (!secure_compare(expected, receipt, sizeof(expected))) continue;
 
     confirmV2(*from, counter);
     if (packet->isRouteFlood() && from->out_path_len != OUT_PATH_UNKNOWN) {

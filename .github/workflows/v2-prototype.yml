@@ -32,6 +32,12 @@ jobs:
 
       - uses: ./.github/actions/setup-build-environment
 
+      - name: The cryptography, against published vectors and with the very library that goes into the firmware
+        run: |
+          test/v2_crypto/run.sh
+          pio pkg install --global --library "rweather/Crypto@^0.4.0"
+          test/v2_crypto/run.sh ~/.platformio/lib/Crypto
+
       - name: The web flasher
         run: |
           pip install adafruit-nrfutil playwright

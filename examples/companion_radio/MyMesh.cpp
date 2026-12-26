@@ -1,4 +1,7 @@
 #include "MyMesh.h"
+#ifdef ENABLE_V2
+  #include <helpers/v2/V2SelfTest.h>
+#endif
 
 #include <Arduino.h> // needed for PlatformIO
 #ifdef ENABLE_WIFI_INTERFACE
@@ -959,6 +962,9 @@ MyMesh::MyMesh(mesh::Radio &radio, mesh::RNG &rng, mesh::RTCClock &rtc, SimpleMe
 
 void MyMesh::begin() {
   BaseChatMesh::begin();
+#ifdef ENABLE_V2
+  v2_tested = mcv2::selfTest();
+#endif
 
   if (!_store->loadMainIdentity(self_id)) {
     self_id = radio_new_identity(); // create new random identity
@@ -2136,7 +2142,7 @@ bool MyMesh::handleV2Command(const char* command, char* reply) {
   if (strcmp(command, "get v2") == 0) {
     int able = 0;
     for (int i = 0; i < getTotalContactSlots(); i++) able += usesV2(*getContactSlot(i));
-    sprintf(reply, "> %s, contacts %d, sent %lu, confirmed %lu, received %lu, repeats %lu, v1 refused %lu", isV2Enabled() ? "on" : "off",
+    sprintf(reply, "> %s, contacts %d, sent %lu, confirmed %lu, received %lu, repeats %lu, v1 refused %lu", !v2_tested ? "SELF-TEST FAILED" : isV2Enabled() ? "on" : "off",
       able, (unsigned long)v2_stats.sent, (unsigned long)v2_stats.confirmed, (unsigned long)v2_stats.received,
       (unsigned long)v2_stats.repeats, (unsigned long)v2_stats.refused_v1);
   #ifdef NRF52_PLATFORM

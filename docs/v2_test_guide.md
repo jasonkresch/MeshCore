@@ -85,7 +85,7 @@ There are two ways to enter them:
 - With [meshcore-cli](https://github.com/meshcore-dev/meshcore-cli) on a computer, over Bluetooth or USB: `meshcore-cli cli "get v2"`
 - In the console of the flasher page, or any serial terminal: restart the companion, hold its button down within the first 8 seconds until "CLI Rescue" appears on the USB port (115200 baud), then type. Restart it when done.
 
-In the answer to `get v2`, `repeats` counts further attempts at a message that had already arrived, which were shown only once. `v1 refused` counts version 1 messages in the name of a contact that uses version 2; it should stay 0 except in test 6, or after somebody removed a contact and added it again. `stack` is the least memory that was ever left to the main program. Please report it if it drops below 500.
+In the answer to `get v2`, `repeats` counts further attempts at a message that had already arrived, which were shown only once. `v1 refused` counts version 1 messages in the name of a contact that uses version 2; it should stay 0 except in test 6, or after somebody removed a contact and added it again. If it says `SELF-TEST FAILED`, the encryption gave a wrong result at start and version 2 stays off: please report that. `stack` is the least memory that was ever left to the main program. Please report it if it drops below 500.
 
 ## Known limits
 
@@ -96,6 +96,6 @@ In the answer to `get v2`, `repeats` counts further attempts at a message that h
 
 ## How it was tested so far
 
-[`test/v2_network`](../test/v2_network) runs the real message code of this branch and of version 1.19.0 on one simulated radio network: every combination of old and new, one frame in three lost, restarts, failing storage, changed and repeated frames, and going back. [`test/v2_storage`](../test/v2_storage) cuts the power at every step of saving. [`test/flasher`](../test/flasher) compares the web flasher with Adafruit's own tool. None of them says anything about timing on the air, range, or how it does on a busy channel.
+[`test/v2_network`](../test/v2_network) runs the real message code of this branch and of version 1.19.0 on one simulated radio network: every combination of old and new, one frame in three lost, restarts, failing storage, changed and repeated frames, and going back. [`test/v2_crypto`](../test/v2_crypto) checks the cryptography against published test vectors. [`test/v2_storage`](../test/v2_storage) cuts the power at every step of saving. [`test/flasher`](../test/flasher) compares the web flasher with Adafruit's own tool. None of them says anything about timing on the air, range, or how it does on a busy channel.
 
 Written with Claude (Anthropic).
