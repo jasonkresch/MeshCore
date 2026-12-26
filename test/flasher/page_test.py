@@ -50,7 +50,7 @@ with sync_playwright() as p:
     until(page, "once more")
     check(page.inner_text("#flash") == "Choose it again", "a device with running firmware is restarted, then chosen again")
     page.click("#flash")
-    until(page, "Writing page 60")
+    page.wait_for_function("/page [6-9]\\d of/.test(document.querySelector('#status').textContent)")
     shot(page, "flashing")
     until(page, "Done")
     got = page.evaluate("async () => [...new Uint8Array(await crypto.subtle.digest('SHA-256', Uint8Array.from(dev.image)))].map(b => b.toString(16).padStart(2, '0')).join('')")
@@ -64,6 +64,7 @@ with sync_playwright() as p:
     page.wait_for_function("document.querySelector('#log').textContent.includes('disconnected')")
     sent = page.evaluate("dev.log")
     check(sent[0].startswith("time ") and sent[1:] == ["set name Hilltop", "password secret", "set radio 917.525,62.5,7,5", "reboot"], "sets up a repeater", sent)
+    check("secret" not in page.inner_text("#log"), "keeps the password out of the console")
     shot(page, "set-up")
     check(not page.errors, "no script errors", page.errors)
 

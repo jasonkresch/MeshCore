@@ -230,7 +230,7 @@ async function openConsole() {
   const link = new Link(port, chunk => {
     const text = decoder.decode(chunk, { stream: true });
     link.heard = (link.heard ?? "") + text;
-    print(text);
+    if (!link.quiet) print(text);
   });
   log.hidden = $("#command").hidden = false;
   try { await link.open(); } catch (error) { print(error.message + "\n"); return false; }
@@ -252,6 +252,7 @@ const type = line => session?.write(new TextEncoder().encode(line + "\r"));
 
 /** Sends a command and waits for the line with its answer. */
 async function ask(line) {
+  if (!session) return null;
   session.heard = "";
   await type(line);
   for (let i = 0; i < 40; i++) {
@@ -271,7 +272,10 @@ async function setUpRepeater(event) {
   const commands = [`time ${Math.floor(Date.now() / 1000)}`, `set name ${v.name}`, `password ${v.password}`, `set radio ${v.freq},${v.bw},${v.sf},${v.cr}`];
   let silent = 0, refused = false;
   for (const command of commands) {
+    const secret = command.startsWith("password");       // the device repeats it, so don't show that
+    if (session) session.quiet = secret;
     const answer = await ask(command);
+    if (secret) { if (session) session.quiet = false; print(`password (not shown)\n${answer === null ? "" : "  -> " + answer.replace(v.password, "(not shown)") + "\n"}`); }
     if (answer === null) silent++;
     else if (/^err/i.test(answer) && !command.startsWith("time")) refused = true;
   }
