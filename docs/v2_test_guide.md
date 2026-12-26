@@ -35,7 +35,7 @@ In Chrome or Edge on a computer, open the [flasher page](https://jasonkresch.git
 
 1. Screw the antenna on. Transmitting without one can damage the radio.
 2. If the device ran MeshCore before, export its private key in the app if you want to keep the identity.
-3. Connect it by USB and press **Reset** twice, quickly. A drive appears, named `RAK4631` or similar.
+3. Connect it by USB and press **Reset** twice, quickly. A drive appears, named `RAK4631` or similar. The file `INFO_UF2.TXT` on it should say `S140 6.1.1`. If it names another version, stop: these files won't start on it.
 4. If it ran Meshtastic, first erase its storage: copy `Flash_erase-nRF32_softdevice_v6.uf2` from the [MeshCore flasher](https://flasher.meshcore.io) to the drive, wait for the restart, and press Reset twice again.
 5. Copy the `.uf2` file to the drive. The device restarts by itself.
 
