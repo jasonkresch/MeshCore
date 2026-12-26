@@ -1,0 +1,64 @@
+name: Version 2 prototype
+
+# Runs the tests and builds the firmware files that docs/v2_test_guide.md is about.
+
+on:
+  push:
+    branches: [v2-prototype]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  tests:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v6
+
+      - name: Fetch the release to test against
+        run: git fetch --depth 1 https://github.com/meshcore-dev/MeshCore refs/tags/repeater-v1.19.0:refs/tags/repeater-v1.19.0
+
+      - name: Old and new firmware on one simulated network
+        run: test/v2_network/run.sh
+
+      - uses: ./.github/actions/setup-build-environment
+
+      - name: MeshCore's own unit tests
+        run: pio test -e native -e native_kiss_modem
+
+  build:
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        environment:
+          - RAK_4631_repeater_v2_test
+          - RAK_4631_companion_radio_ble_v2_test
+          - RAK_4631_companion_radio_usb_v2_test
+          # must still build without any of this
+          - RAK_4631_companion_radio_ble
+          - Heltec_v3_repeater
+    steps:
+      - uses: actions/checkout@v6
+      - uses: ./.github/actions/setup-build-environment
+
+      - name: Build
+        env:
+          FIRMWARE_VERSION: v1.19.0-v2test1
+          DISABLE_DEBUG: 1
+          PLATFORMIO_BUILD_FLAGS: -fstack-usage
+        run: |
+          mkdir -p out
+          bash build.sh build-firmware ${{ matrix.environment }}
+
+      - name: Stack used by the functions that matter
+        if: contains(matrix.environment, 'companion')
+        run: |
+          find .pio/build -name '*.su' | xargs cat | grep -E 'V2|v2|mcv2|Dispatcher::(loop|checkRecv)|onRecvPacket|handleCmdFrame|checkSerialInterface|hkdf|SHA256|AES|lfs_|LittleFS|File::|saveContacts|onPeerDataRecv|encryptThenMAC|ed25519_key|queueMessage' \
+            | awk -F'\t' '{print $2 "\t" $1}' | sed 's/\t.*[/]/\t/' | sort -rn | head -70
+
+      - uses: actions/upload-artifact@v7
+        with:
+          name: ${{ matrix.environment }}
+          path: out

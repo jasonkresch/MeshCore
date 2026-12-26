@@ -55,6 +55,9 @@ public:
   uint8_t default_scope_key[16];
   float tz_offset = 0;
   float adc_multiplier = 0;   // battery ADC multiplier, 0 = board default
+#ifdef ENABLE_V2
+  uint8_t v2_disabled = 0;    // send and read private messages in version 1 only
+#endif
   uint8_t max_resend_attempts; // 0 = disabled, 1-3, default 2 (repeated sending)
 #ifdef ENABLE_WIFI_INTERFACE
   #ifndef WIFI_SSID
@@ -236,6 +239,9 @@ private:
       def("tel_env", _parent->telemetry_mode_env);
       def("tz_offset", _parent->tz_offset);
       def("adc_mult", _parent->adc_multiplier);
+#ifdef ENABLE_V2
+      def("v2_off", _parent->v2_disabled);
+#endif
     }
   public:
     CompanionPrefs(NodePrefs* parent) : _parent(parent) { }

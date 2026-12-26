@@ -74,6 +74,27 @@ class BaseChatMesh : public mesh::Mesh {
   uint8_t temp_buf[MAX_TRANS_UNIT];
   ConnectionInfo connections[MAX_CONNECTIONS];
 
+#ifdef ENABLE_V2
+  // Messages sent as version 2 whose receipt we may still get, newest overwriting oldest
+  struct V2Pending {
+    uint8_t contact[6];       // prefix of public key
+    uint32_t timestamp;       // as given by the app, which repeats it for every attempt
+    uint32_t counter, first_counter;
+    uint32_t ack;             // what the app was told to expect.  0 = free, or confirmed
+  } v2_pending[8];
+  int v2_next_pending = 0;
+
+  bool nextV2Counter(ContactInfo& contact, uint32_t& counter);
+  mesh::Packet* createV2Packet(ContactInfo& to, mcv2::Kind kind, uint32_t counter, const uint8_t* text, size_t len);
+  int  sendV2Message(ContactInfo& to, uint32_t timestamp, uint8_t attempt, const char* text, uint32_t& expected_ack, uint32_t& est_timeout);
+  void sendV2Receipt(const ContactInfo& to, uint32_t counter);
+  void sendV2Route(ContactInfo& to, const uint8_t* path, uint8_t path_len, uint32_t confirms, bool as_flood, uint32_t delay_millis);
+  void confirmV2(ContactInfo& from, uint32_t counter);
+  bool onV2Receipt(mesh::Packet* packet, const uint8_t* receipt);
+  void onV2Opened(ContactInfo& from, mesh::Packet* packet, mcv2::Kind kind, uint32_t counter, uint8_t* text, int len);
+  void noteV2Caps(ContactInfo& contact, uint16_t caps);
+#endif
+
   mesh::Packet* composeMsgPacket(const ContactInfo& recipient, uint32_t timestamp, uint8_t attempt, const char *text, uint32_t& expected_ack);
   void sendAckTo(const ContactInfo& dest, const uint8_t* ack_hash, uint8_t ack_len=4);
 
@@ -90,6 +111,9 @@ protected:
     txt_send_timeout = 0;
     _pendingLoopback = NULL;
     memset(connections, 0, sizeof(connections));
+  #ifdef ENABLE_V2
+    memset(v2_pending, 0, sizeof(v2_pending));
+  #endif
   }
 
   void bootstrapRTCfromContacts();
@@ -128,6 +152,31 @@ protected:
 
   virtual void sendFloodScoped(const ContactInfo& recipient, mesh::Packet* pkt, uint32_t delay_millis=0);
   virtual void sendFloodScoped(const mesh::GroupChannel& channel, mesh::Packet* pkt, uint32_t delay_millis=0);
+
+#ifdef ENABLE_V2
+  V2Stats v2_stats = {};
+  virtual bool isV2Enabled() const { return true; }
+  bool usesV2(const ContactInfo& contact) const;      // true if private messages to it go out in version 2
+  const ContactInfo* getContactSlot(int i) const { return &contacts[i]; }     // i < getTotalContactSlots()
+
+  /**
+   * \brief  Write the V2State of all contacts to flash before returning.  Called before a counter is used that the last save does
+   *         not cover, so the message is not sent if this fails.
+   */
+  virtual bool saveV2States() { return false; }
+
+  /**
+   * \brief  Forget all counters, because this node has a new identity.
+   */
+  void resetV2Counters();
+
+  /**
+   * \brief  Something changed that should be saved within a few seconds.
+   */
+  virtual void onV2StateChanged() { }
+
+  bool onV2CarrierRecv(mesh::Packet* packet, mcv2::Kind kind, const uint8_t* fixed, size_t len) override;
+#endif
 
   // storage concepts, for sub-classes to override/implement
   virtual int  getBlobByKey(const uint8_t key[], int key_len, uint8_t dest_buf[]) { return 0; }  // not implemented

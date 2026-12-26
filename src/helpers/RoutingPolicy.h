@@ -1,6 +1,7 @@
 #pragma once
 
 #include <Packet.h>
+#include <helpers/v2/V2Carrier.h>
 
 namespace mesh {
 
@@ -63,11 +64,29 @@ inline ReplyRoute chooseReplyRoute(bool inbound_is_flood, bool have_supplied_pat
   return REPLY_ROUTE_FLOOD;
 }
 
+/**
+ * \returns  true for a version 2 packet of the given kind that travels inside a version 1 group data packet
+ */
+inline bool isV2Carrier(const Packet* packet, mcv2::Kind kind) {
+  return packet->getPayloadType() == PAYLOAD_TYPE_GRP_DATA && packet->getPayloadVer() == PAYLOAD_VER_1 && packet->payload_len > 2
+    && packet->payload[0] == mcv2::CARRIER_MARKER && packet->payload[1] == (mcv2::VERSION_BITS | kind << 2);
+}
+
+/**
+ * \returns  true if 'receipt' may be the answer to 'message'.  Both show the message's counter, so unlike in version 1 a repeater
+ *           can tell which message was confirmed.  It cannot check the receipt, but only a resend depends on this.
+ */
+inline bool isV2ReceiptFor(const Packet* receipt, const Packet* message) {
+  return isV2Carrier(receipt, mcv2::RECEIPT) && isV2Carrier(message, mcv2::MESSAGE)
+    && receipt->payload_len >= 6 && message->payload_len >= 10 && memcmp(&receipt->payload[2], &message->payload[6], 4) == 0;
+}
+
 // The type numbers below are those of version 1.  A later version may use the same number for something else.
 inline bool isGroupFlood(const Packet* packet) {
   uint8_t type = packet->getPayloadType();
   return packet->isRouteFlood() && packet->getPayloadVer() == PAYLOAD_VER_1
-    && (type == PAYLOAD_TYPE_GRP_TXT || type == PAYLOAD_TYPE_GRP_DATA);
+    && (type == PAYLOAD_TYPE_GRP_TXT || type == PAYLOAD_TYPE_GRP_DATA)
+    && !isV2Carrier(packet, mcv2::MESSAGE) && !isV2Carrier(packet, mcv2::RECEIPT) && !isV2Carrier(packet, mcv2::ROUTE);
 }
 
 /**

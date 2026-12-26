@@ -72,7 +72,7 @@ struct NeighbourInfo {
 #endif
 
 #ifndef FIRMWARE_VERSION
-  #define FIRMWARE_VERSION   "v1.19.0"
+  #define FIRMWARE_VERSION   "v1.19.0-v2test1"
 #endif
 
 #define PACKET_LOG_FILE  "/packet_log"

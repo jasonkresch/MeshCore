@@ -323,6 +323,42 @@ void DataStore::saveContacts(DataStoreHost* host, bool (*filter)(const ContactIn
   }
 }
 
+#ifdef ENABLE_V2
+// Version 2 counters, one record per contact that has any.  A file of its own, so that contacts3 stays as other firmware expects.
+#define V2_STATE_FILE   "/v2state"
+#define V2_STATE_NEW    "/v2state.new"
+
+void DataStore::loadV2States(DataStoreHost* host) {
+  FILESYSTEM* fs = _getContactsChannelsFS();
+  // Only the new file exists if we were interrupted between the last two steps of saving.  Then it is complete.
+  File file = openRead(fs, fs->exists(V2_STATE_FILE) ? V2_STATE_FILE : V2_STATE_NEW);
+  if (!file) return;
+  V2SavedState state;
+  while (file.read((uint8_t *)&state, sizeof(state)) == sizeof(state)) host->onV2StateLoaded(state);
+  file.close();
+}
+
+bool DataStore::saveV2States(DataStoreHost* host) {
+  FILESYSTEM* fs = _getContactsChannelsFS();
+  File file = openWrite(fs, V2_STATE_NEW);
+  if (!file) return false;
+
+  bool success = true;
+  uint32_t idx = 0;
+  V2SavedState state;
+  while (success && host->getV2StateForSave(idx, state)) {
+    success = file.write((uint8_t *)&state, sizeof(state)) == sizeof(state);
+  }
+  file.close();
+  if (!success) {
+    fs->remove(V2_STATE_NEW);
+    return false;
+  }
+  if (fs->exists(V2_STATE_FILE)) fs->remove(V2_STATE_FILE);
+  return fs->rename(V2_STATE_NEW, V2_STATE_FILE);
+}
+#endif
+
 void DataStore::loadChannels(DataStoreHost* host) {
     File file = openRead(_getContactsChannelsFS(), "/channels2");
     if (file) {
