@@ -53,9 +53,19 @@ Appdata Flags
 | `0x03` | is room server | advert is for a room server           |
 | `0x04` | is sensor      | advert is for a sensor server         |
 | `0x10` | has location   | appdata contains lat/long information |
-| `0x20` | has feature 1  | Reserved for future use.              |
+| `0x20` | has feature 1  | appdata contains capability bits, see below |
 | `0x40` | has feature 2  | Reserved for future use.              |
 | `0x80` | has name       | appdata contains a node name          |
+
+Capability bits (feature 1). Sent only by nodes that have something to state. Older firmware reads past them.
+
+| Bits     | Description                                             |
+|----------|---------------------------------------------------------|
+| `0x000F` | newest packet version the node can read (0 = not stated) |
+| `0x0010` | relays packets of versions it cannot read               |
+| `0x0020` | reads version 2 packets carried inside version 1        |
+| `0x0040` | owner allows version 2 packets to be sent as such       |
+| others   | reserved, zero                                          |
 
 ## Acknowledgement
 
