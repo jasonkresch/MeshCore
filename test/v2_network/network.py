@@ -286,11 +286,25 @@ def main():
     check(b.texts() == [("alice", "v2", "do I know you")], "its counters are ahead of the forgotten ones")
     check(no_counter_used_twice(w), "no counter used twice")
 
+    print("bob forgets that alice reads version 2")
+    for path_known in (True, False):
+        c = C.create_string_buffer(102)
+        b.fw.node_export_contact(b.h, a.key, c)
+        b.fw.node_forget_contact(b.h, a.key)
+        b.fw.node_import_contact(b.h, a.key, c)       # as the phone app does when it adds a contact, so without her abilities
+        if not path_known:
+            b.fw.node_forget_path(b.h, a.key)
+        ok = deliver(w, b, a, "hello again", tries=2)
+        got = a.texts()
+        check(ok and got == [("bob", "v2", "hello again")], "his second try goes out in version 2, route %sknown" % ("" if path_known else "un"), got)
+    w.settle()
+    refused = a.stats()["refused_v1"]
+
     print("bob goes back to the last release")
     b.restart(old)
     a.send(b, "can you read this"); w.settle()
     b.send(a, "is this safe"); w.settle()
-    check(b.texts() == [] and a.texts() == [] and a.stats()["refused_v1"] == 1, "nothing in version 1 is accepted in his name yet", a.stats())
+    check(b.texts() == [] and a.texts() == [] and a.stats()["refused_v1"] == refused + 1, "nothing in version 1 is accepted in his name yet", a.stats())
     b.advert(); w.settle()
     a.send(b, "now you can"); w.settle()
     b.send(a, "yes"); w.settle()

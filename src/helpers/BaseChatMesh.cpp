@@ -266,6 +266,13 @@ void BaseChatMesh::onPeerDataRecv(mesh::Packet* packet, uint8_t type, int sender
       // back to older firmware, its next advert says so.  See noteV2Caps().
       v2_stats.refused_v1++;
       MESH_DEBUG_PRINTLN("onPeerDataRecv: refused version 1 message, contact uses version 2");
+      // Perhaps it has only forgotten that we read version 2.  This reminds it, in place of the ACK that it waits for, and then
+      // its next attempt goes out in version 2.
+      if (packet->isRouteFlood()) {
+        sendV2Route(from, packet->path, packet->path_len, V2_CONFIRMS_NOTHING, true, V2_REPLY_DELAY);
+      } else {
+        sendV2Route(from, NULL, OUT_PATH_UNKNOWN, V2_CONFIRMS_NOTHING, from.out_path_len == OUT_PATH_UNKNOWN, V2_REPLY_DELAY);
+      }
   #endif
     } else if (flags == TXT_TYPE_PLAIN) {
       from.lastmod = getRTCClock()->getCurrentTime(); // update last heard time

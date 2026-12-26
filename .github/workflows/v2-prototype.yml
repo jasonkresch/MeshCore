@@ -10,6 +10,10 @@ on:
 permissions:
   contents: read
 
+concurrency:
+  group: v2-prototype
+  cancel-in-progress: true
+
 jobs:
   tests:
     runs-on: ubuntu-latest
@@ -49,7 +53,6 @@ jobs:
       - name: Build
         env:
           FIRMWARE_VERSION: v1.19.0-v2test1
-          DISABLE_DEBUG: 1
           PLATFORMIO_BUILD_FLAGS: -fstack-usage
         run: |
           mkdir -p out
