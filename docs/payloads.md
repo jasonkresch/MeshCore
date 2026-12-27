@@ -328,6 +328,33 @@ The data contained in the ciphertext uses the format below:
 | tag          | 4               | reflected back from DISCOVER_REQ           |
 | pubkey       | 8 or 32         | node's ID (or prefix)                      |
 
+### NEIGHBOUR_MAP (sub_type)
+
+Sent by repeaters built with `NEIGHBOUR_MAPS`, about twice an hour, to nodes in range.  Never relayed.  Margins are signed, in dB
+above the weakest signal that the radio can decode.
+
+| Field        | Size (bytes)    | Description                                                                      |
+|--------------|-----------------|----------------------------------------------------------------------------------|
+| flags        | 1               | 0xA0                                                                             |
+| count        | 1               | number of neighbours listed, up to 24                                            |
+| id           | 2               | first bytes of the sender's public key                                           |
+| timestamp    | 4               | sender's clock.  Must increase with every map                                    |
+| neighbours   | 4 * count       | each: ID (2), margin at which we hear it (1), at which it hears us (1, -128 = not known) |
+| signature    | 64              | Ed25519, over everything before it.  Checked with the public key from the advert |
+
+### HOME_REPEATER (sub_type)
+
+Sent about twice a day by nodes that hear no more than three repeaters well, to nodes in range.  Never relayed.  The repeater named
+in it then leaves out no relays.
+
+| Field        | Size (bytes)    | Description                                                                      |
+|--------------|-----------------|----------------------------------------------------------------------------------|
+| flags        | 1               | 0xB0                                                                             |
+| random id    | 2               | chosen at start, and does not tell who the sender is                             |
+| margin       | 1               | signed, dB: how well the sender hears that repeater                              |
+| id size      | 1               | 1 to 3                                                                           |
+| id           | id size         | first bytes of the repeater's public key                                         |
+
 
 ## Custom packet
 
