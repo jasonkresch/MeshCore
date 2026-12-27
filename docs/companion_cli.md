@@ -80,6 +80,17 @@ Since version 1.18 meshcore companion radio firmware has a CLI interface, which 
 
 ---
 
+#### View or change whether this node tells its home repeater
+**Usage:**
+- `get home.repeater`
+- `set home.repeater <auto|off>`
+
+**Default:** `auto`
+
+**Note:** A node that hears no more than three repeaters well tells the best one, about twice a day, with a small packet that nobody relays. That repeater then keeps relaying everything. The packet doesn't tell who the sender is.
+
+---
+
 #### View or change the buzzer state
 **Usage:**
 - `get buzzer`

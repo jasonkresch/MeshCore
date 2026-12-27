@@ -595,6 +595,44 @@ Refer to the node's manual for the correct settings to use.
 
 ---
 
+#### View or change whether needless relays are left out
+**Usage:**
+- `get relay.cancel`
+- `set relay.cancel <state>`
+
+**Parameters:**
+- `state`:
+  - `auto`: a relay is left out if every repeater that hears this one has the packet already, and nobody depends on this repeater
+  - `off`: every relay is sent
+  - `now`: like `auto`, but don't wait 15 hours after a start to learn who depends on this repeater. For tests
+
+**Default:** `auto`
+
+---
+
+#### View or change how long to wait before relaying
+**Usage:**
+- `get relay.timing`
+- `set relay.timing <auto|manual>`
+
+**Default:** `auto`
+
+**Note:** With `auto`, the repeater that reaches the most others goes first. `txdelay` and `rxdelay` have no effect on floods then, except that a random wait is used as long as no neighbour maps have arrived. With `manual`, both work as before.
+
+---
+
+#### View or change whether neighbour maps are sent and used
+**Usage:**
+- `get maps`
+- `set maps <on|off>`
+- `send.map`
+
+**Default:** `on`
+
+**Note:** `get maps` lists each neighbour with two margins, in dB above the weakest signal that can be decoded: how well this repeater hears it, and how well it hears this repeater.
+
+---
+
 #### View or change the retransmit delay factor for flood traffic
 **Usage:**
 - `get txdelay`
