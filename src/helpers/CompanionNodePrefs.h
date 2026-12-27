@@ -87,6 +87,10 @@ public:
   #else
   uint8_t ui_backlight_on_keys = 1;
   #endif
+#ifdef TELL_HOME_REPEATER
+  uint8_t home_repeater_off = 0;     // do not tell the best repeater that we depend on it
+#endif
+  uint8_t defaults_ver = 0;          // see DataStore::loadPrefs()
   uint8_t ui_backlight_on_msgs = 0;
 #ifdef UI_SCREENOFF_BLANK
   uint8_t ui_auto_off_blank = 1;
@@ -242,6 +246,10 @@ private:
 #ifdef ENABLE_V2
       def("v2_off", _parent->v2_disabled);
 #endif
+#ifdef TELL_HOME_REPEATER
+      def("home_off", _parent->home_repeater_off);
+#endif
+      def("defaults", _parent->defaults_ver);
     }
   public:
     CompanionPrefs(NodePrefs* parent) : _parent(parent) { }

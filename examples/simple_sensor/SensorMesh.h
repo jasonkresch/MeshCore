@@ -45,7 +45,14 @@
 #define MAX_SEARCH_RESULTS     24
 #define MAX_CONCURRENT_ALERTS   4
 
+#ifdef TELL_HOME_REPEATER
+  #include <helpers/Dependents.h>
+#endif
+
 class SensorMesh : public mesh::Mesh, public CommonCLICallbacks {
+#ifdef TELL_HOME_REPEATER
+  RepeaterCensus census;
+#endif
 public:
   SensorMesh(mesh::MainBoard& board, mesh::Radio& radio, mesh::MillisecondClock& ms, mesh::RNG& rng, mesh::RTCClock& rtc, mesh::MeshTables& tables);
   void begin(FILESYSTEM* fs);

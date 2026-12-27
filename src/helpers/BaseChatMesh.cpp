@@ -515,6 +515,10 @@ mesh::Packet* BaseChatMesh::composeMsgPacket(const ContactInfo& recipient, uint3
 // new one right away.  If that fails too, there may be no other, so take turns.  A message still floods at most twice, unless the app
 // has cleared the route.
 bool BaseChatMesh::shouldFlood(const ContactInfo& to, uint32_t timestamp, uint8_t attempt, uint8_t& floods) {
+  if (!isEveryHopRetried()) {
+    floods = 1;
+    return to.out_path_len == OUT_PATH_UNKNOWN;
+  }
   RecentSend* r = NULL;
   for (int i = 0; attempt > 0 && i < 4 && !r; i++) {
     if (recent_sends[i].timestamp == timestamp && memcmp(recent_sends[i].contact, to.id.pub_key, 4) == 0) r = &recent_sends[i];

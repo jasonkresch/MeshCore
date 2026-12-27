@@ -610,6 +610,9 @@ void SensorMesh::handleCommand(ClientInfo* from, uint32_t sender_timestamp, char
 }
 
 mesh::DispatcherAction SensorMesh::onRecvPacket(mesh::Packet* pkt) {
+#ifdef TELL_HOME_REPEATER
+  census.onRecv(pkt, (int)(pkt->getSNR() + 2.5f*(_prefs.sf - 4)), _ms->getMillis() / 1000);
+#endif
   if (pkt->getRouteType() == ROUTE_TYPE_TRANSPORT_FLOOD) {
     recv_pkt_region = region_map.findMatch(pkt, REGION_DENY_FLOOD);
   } else if (pkt->getRouteType() == ROUTE_TYPE_FLOOD) {
@@ -1097,6 +1100,13 @@ bool  SensorMesh::getGPS(uint8_t channel, float& lat, float& lon, float& alt) {
 
 void SensorMesh::loop() {
   mesh::Mesh::loop();
+
+#ifdef TELL_HOME_REPEATER
+  uint8_t notice[RepeaterCensus::NOTICE_SIZE];
+  int notice_len = census.poll(*getRNG(), notice, _ms->getMillis() / 1000);
+  mesh::Packet* notice_pkt = notice_len ? createControlData(notice, notice_len) : NULL;
+  if (notice_pkt) sendZeroHop(notice_pkt);
+#endif
 
   if (next_flood_advert && millisHasNowPassed(next_flood_advert)) {
     mesh::Packet* pkt = createSelfAdvert();

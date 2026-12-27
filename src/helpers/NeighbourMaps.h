@@ -9,14 +9,23 @@
  *
  *  Links are often lopsided. A repeater on a tower with a strong transmitter is heard far away, but may not hear the answer.  So each
  *  repeater tells those in range, about twice an hour, how well it hears its neighbours and what they have reported back.  Such a map
- *  is never relayed.  When a repeater on a packet's route stays silent, the maps show whether another one can take its place.
+ *  is never relayed.  The maps serve three purposes:
+ *    - when a repeater on a packet's route stays silent, they show whether another one can take its place
+ *    - when a flood arrives, they show whose relay would reach the most others, so that it can go first
+ *    - when others have relayed a flood already, they show whether everybody around has probably heard it
+ *
+ *  Repeaters with older firmware send no map.  They are listed too, because they must not be forgotten when a relay is left out.
  *
  *  Margins are in dB above the weakest signal that the radio can decode.
  *  See https://github.com/jasonkresch/meshcore-v2-proposal/blob/main/docs/stage-1.md#neighbour-map
  */
 class NeighbourMaps {
 public:
-  static const int MAX_ENTRIES = 32;
+#ifdef MAX_NEIGHBOUR_MAPS
+  static const int MAX_ENTRIES = MAX_NEIGHBOUR_MAPS;
+#else
+  static const int MAX_ENTRIES = 40;
+#endif
   static const int MAX_LINKS = 24;               // so that a map with its signature fits in a packet
   static const int LINK_SIZE = 4, HEAD_SIZE = 8;
   static const int MAX_SIZE = HEAD_SIZE + MAX_LINKS*LINK_SIZE + SIGNATURE_SIZE;
@@ -24,6 +33,10 @@ public:
   static const int MIN_MARGIN = 3;               // below this, a link fails too often to be worth a detour
   static const int ONE_WAY_ALLOWANCE = 3;        // for links of which we know only the opposite direction
   static const uint32_t MAX_AGE_SECS = 100*60;   // a map comes about twice an hour, so this forgives two lost ones
+  static const uint32_t GONE_SECS = 5*60*60;     // one that sent maps and has been silent for this long is not there any more
+  static const uint32_t GONE_OLD_SECS = 3*24*60*60;    // an older repeater may send nothing but an advert every 47 hours
+  static const int ODD_SIGNAL = 10;              // a signal that differs by more than this from what is usual may be from somebody else
+  static const int MAX_TURN = 8;
 
   // Times ('now') are in seconds since start.
 
@@ -33,7 +46,8 @@ public:
   void heard(const uint8_t* pub_key, float snr, uint8_t sf, uint32_t now);
 
   /**
-   * \brief  A relayed flood arrived.  If its last hop is a repeater that we know, this is one more reading of its signal.
+   * \brief  A relayed flood arrived, from the last repeater in its path.  This is one more reading of its signal, or the first
+   *         sign of a repeater that we do not know yet.
    */
   void heardFlood(const mesh::Packet* packet, uint8_t sf, uint32_t now);
 
@@ -58,6 +72,34 @@ public:
   bool findDetour(const mesh::Identity& self, mesh::Packet* packet, uint32_t now);
 
   /**
+   * \brief  Note who has sent a copy of a flood that waits to be relayed by us: everybody in the path of that copy.  Call this before
+   *         our own ID is added to the path.
+   * \param  relay  what waits to be relayed.  The first time, this is the same as 'copy'
+   */
+  void noteSenders(mesh::Packet* relay, const mesh::Packet* copy, uint8_t sf) const;
+
+  /**
+   * \returns  true if every repeater that hears us has probably received the packet from one of those who have sent it.  In doubt, false.
+   */
+  bool isEverybodyCovered(const mesh::Packet* relay, uint32_t now) const;
+
+  /**
+   * \brief  How many of our neighbours should relay this before us, because theirs would reach more repeaters that lack it?
+   * \returns  0..MAX_TURN, or -1 if we cannot tell: there are no maps yet, or it is not clear which neighbour sent the first copy
+   */
+  int getTurn(const mesh::Identity& self, const mesh::Packet* relay, uint32_t now) const;
+
+  /**
+   * \returns  number of repeaters around us, and how many of those send maps
+   */
+  int count(uint32_t now, int& with_map) const;
+
+  /**
+   * \brief  Forget all maps, but not who is there.  For when this node stops sending its own.
+   */
+  void forgetMaps() { for (int i = 0; i < _num; i++) _entries[i].map_at = 0; }
+
+  /**
    * \brief  One line of text for each neighbour, for the CLI: ID, margin in, margin out, number of links in its map
    */
   void format(char* dest, int max_len, uint32_t now) const;
@@ -65,7 +107,8 @@ public:
 private:
   struct Link { uint8_t id[2]; int8_t in, out; };       // of a map: how its sender hears 'id', and how 'id' hears its sender
   struct Entry {
-    uint8_t pub_key[PUB_KEY_SIZE];
+    uint8_t pub_key[PUB_KEY_SIZE];    // only the first 'key_len' bytes are known
+    uint8_t key_len;                  // less than PUB_KEY_SIZE if this one is only known from the paths of floods
     uint32_t heard_at;
     uint32_t map_at, map_timestamp;   // by our clock, and by THEIRS.  map_at 0 = none
     int16_t in_x16;                   // average
@@ -74,7 +117,13 @@ private:
     Link links[MAX_LINKS];
   } _entries[MAX_ENTRIES] = {};
   int _num = 0;
+  uint32_t _dropped_at = 0;           // when a repeater that is still around had to make room for another one.  0 = never
 
+  Entry* findRoom(uint32_t now);
+  int findLastHop(const mesh::Packet* packet) const;
+  static bool isReached(const Entry& from, const uint8_t* id);
+  static bool hearsUs(const Entry& e, bool has_map);
+  bool isThere(const Entry& e, uint32_t now) const { return now - e.heard_at < (e.map_timestamp ? GONE_SECS : GONE_OLD_SECS); }
   static void read(Entry& e, float snr, uint8_t sf, uint32_t now);
   static int marginThrough(const Entry& via, const mesh::Identity& self, const uint8_t* next, int id_len);
   bool isCurrent(const Entry& e, uint32_t now) const { return e.map_at != 0 && now - e.map_at < MAX_AGE_SECS; }

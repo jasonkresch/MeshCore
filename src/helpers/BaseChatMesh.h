@@ -166,6 +166,14 @@ protected:
   virtual void sendFloodScoped(const ContactInfo& recipient, mesh::Packet* pkt, uint32_t delay_millis=0);
   virtual void sendFloodScoped(const mesh::GroupChannel& channel, mesh::Packet* pkt, uint32_t delay_millis=0);
 
+#ifdef ADAPTIVE_RETRY
+  /**
+   * \returns  true if most repeaters around us repeat what gets lost on the way.  Only then does it help to wait longer before trying
+   *           again, and to look for another route early.
+   */
+  virtual bool isEveryHopRetried() const { return true; }
+#endif
+
 #ifdef ENABLE_V2
   V2Stats v2_stats = {};
   virtual bool isV2Enabled() const { return true; }

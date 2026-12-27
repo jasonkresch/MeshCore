@@ -11,7 +11,7 @@
 #endif
 
 #ifndef FIRMWARE_VERSION
-#define FIRMWARE_VERSION "v1.19.0-v2test2"
+#define FIRMWARE_VERSION "v1.19.0-v2test3"
 #endif
 
 #if defined(NRF52_PLATFORM) || defined(STM32_PLATFORM)
@@ -67,7 +67,7 @@
 #endif
 
 #include <helpers/BaseChatMesh.h>
-#ifdef TELL_ONLY_REPEATER
+#ifdef TELL_HOME_REPEATER
   #include <helpers/Dependents.h>
 #endif
 #include <helpers/TransportKeyStore.h>
@@ -176,6 +176,13 @@ protected:
   bool onChannelLoaded(uint8_t channel_idx, const ChannelDetails& ch) override { return setChannel(channel_idx, ch); }
   bool getChannelForSave(uint8_t channel_idx, ChannelDetails& ch) override { return getChannel(channel_idx, ch); }
 
+#ifdef TELL_HOME_REPEATER
+  mesh::DispatcherAction onRecvPacket(mesh::Packet* packet) override;
+#endif
+#ifdef ADAPTIVE_RETRY
+  bool isEveryHopRetried() const override { return census.areMostRepeatersNew(uptimeSecs()); }
+#endif
+
 #ifdef ENABLE_V2
   void onV2StateLoaded(const V2SavedState& state) override;
   bool getV2StateForSave(uint32_t& idx, V2SavedState& state) override;
@@ -233,9 +240,9 @@ private:
   bool v2_tested = false;    // the cryptography gave the right results at start
 #endif
 
-#ifdef TELL_ONLY_REPEATER
+#ifdef TELL_HOME_REPEATER
   RepeaterCensus census;
-  unsigned long next_census = 0;
+  uint32_t uptimeSecs() const { return _ms->getMillis() / 1000; }
 #endif
   DataStore* _store;
   NodePrefs _prefs;

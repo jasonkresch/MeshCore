@@ -498,9 +498,6 @@ void MyMesh::queueMessage(const ContactInfo &from, uint8_t txt_type, mesh::Packe
 bool MyMesh::filterRecvFloodPacket(mesh::Packet* packet) {
   // REVISIT: try to determine which Region (from transport_codes[1]) that Sender is indicating for replies/responses
   //    if unknown, fallback to finding Region from transport_codes[0], the 'scope' used by Sender
-#ifdef TELL_ONLY_REPEATER
-  census.onFloodRecv(packet, (int)(packet->getSNR() + 2.5f*(_prefs.sf - 4)));
-#endif
   return false;
 }
 
@@ -827,7 +824,17 @@ bool MyMesh::onContactPathRecv(ContactInfo& contact, uint8_t* in_path, uint8_t i
   return BaseChatMesh::onContactPathRecv(contact, in_path, in_path_len, out_path, out_path_len, extra_type, extra, extra_len);
 }
 
+#ifdef TELL_HOME_REPEATER
+mesh::DispatcherAction MyMesh::onRecvPacket(mesh::Packet* packet) {
+  census.onRecv(packet, (int)(packet->getSNR() + 2.5f*(_prefs.sf - 4)), uptimeSecs());
+  return BaseChatMesh::onRecvPacket(packet);
+}
+#endif
+
 void MyMesh::onControlDataRecv(mesh::Packet *packet) {
+#ifdef TELL_HOME_REPEATER
+  if (packet->payload[0] == CTL_TYPE_NEIGHBOUR_MAP || packet->payload[0] == CTL_TYPE_HOME_REPEATER) return;     // not for the app
+#endif
   if (packet->payload_len + 4 > sizeof(out_frame)) {
     MESH_DEBUG_PRINTLN("onControlDataRecv(), payload_len too long: %d", packet->payload_len);
     return;
@@ -906,17 +913,15 @@ void MyMesh::onTraceRecv(mesh::Packet *packet, uint32_t tag, uint32_t auth_code,
 }
 
 #ifdef ADAPTIVE_RETRY
-// Receipts take longer when the channel is busy, up to 2.6 times as long
-static uint32_t stretchFor(uint32_t millis, float channel_load) {
-  return millis * (1.0f + 2.0f * (channel_load > 0.8f ? 0.8f : channel_load));
-}
 uint32_t MyMesh::calcFloodTimeoutMillisFor(uint32_t pkt_airtime_millis) const {
-  return stretchFor(2000 + 45 * pkt_airtime_millis, getChannelLoad());
+  if (!isEveryHopRetried()) return SEND_TIMEOUT_BASE_MILLIS + (FLOOD_SEND_TIMEOUT_FACTOR * pkt_airtime_millis);
+  return mesh::stretchForLoad(2000 + 25 * pkt_airtime_millis, getChannelLoad());
 }
 uint32_t MyMesh::calcDirectTimeoutMillisFor(uint32_t pkt_airtime_millis, uint8_t path_len) const {
-  // every link may need more than one try, and somewhere on the way there is usually one that does
   uint32_t links = (path_len & 63) + 1;
-  return stretchFor(1000 + (7 * pkt_airtime_millis + 300) * links + (links > 1 ? mesh::resendWindowFor(pkt_airtime_millis, 1) : 0), getChannelLoad());
+  if (!isEveryHopRetried()) return SEND_TIMEOUT_BASE_MILLIS + (pkt_airtime_millis * DIRECT_SEND_PERHOP_FACTOR + DIRECT_SEND_PERHOP_EXTRA_MILLIS) * links;
+  // every link may need more than one try, and somewhere on the way there is usually one that does
+  return mesh::stretchForLoad(1000 + (7 * pkt_airtime_millis + 300) * links + (links > 1 ? mesh::resendWindowFor(pkt_airtime_millis, 1) : 0), getChannelLoad());
 }
 #else
 uint32_t MyMesh::calcFloodTimeoutMillisFor(uint32_t pkt_airtime_millis) const {
@@ -2225,6 +2230,25 @@ bool MyMesh::handleCommand(const char* command, uint32_t sender_timestamp, char*
 #ifdef ENABLE_V2
   if (handleV2Command(command, reply)) return true;
 #endif
+#ifdef TELL_HOME_REPEATER
+  if (strcmp(command, "get home.repeater") == 0) {
+    uint8_t notice[RepeaterCensus::NOTICE_SIZE];
+    uint32_t now = uptimeSecs();
+    int len = census.createNotice(self_id.pub_key, notice, now);
+    sprintf(reply, "> %s, hears %d repeaters, %s", _prefs.home_repeater_off ? "off" : "auto", census.count(now), census.areMostRepeatersNew(now) ? "most of them new" : "most of them old");
+    if (len) {
+      strcat(reply, ", depends on ");
+      mesh::Utils::toHex(&reply[strlen(reply)], &notice[5], notice[4]);
+    }
+    return true;
+  }
+  if (strcmp(command, "set home.repeater auto") == 0 || strcmp(command, "set home.repeater off") == 0) {
+    _prefs.home_repeater_off = command[18] == 'o';
+    savePrefs();
+    strcpy(reply, "OK");
+    return true;
+  }
+#endif
 
   if (strcmp(command, "reboot") == 0) {
   #ifdef ENABLE_V2
@@ -2765,15 +2789,12 @@ void MyMesh::loop() {
 #endif
   }
 
-#ifdef TELL_ONLY_REPEATER
-  // Twice a day at most, not relayed by anybody, and only if there is just one repeater around
-  if (next_census == 0) next_census = futureMillis(600*1000);
-  if (millisHasNowPassed(next_census)) {
-    uint8_t data[RepeaterCensus::NOTICE_SIZE];
-    int len = census.createNotice(self_id, data);
-    mesh::Packet* pkt = len ? createControlData(data, len) : NULL;
+#ifdef TELL_HOME_REPEATER
+  if (!_prefs.home_repeater_off) {
+    uint8_t notice[RepeaterCensus::NOTICE_SIZE];
+    int len = census.poll(*getRNG(), notice, uptimeSecs());
+    mesh::Packet* pkt = len ? createControlData(notice, len) : NULL;
     if (pkt) sendZeroHop(pkt);
-    next_census = futureMillis(pkt ? getRNG()->nextInt(10*3600, 14*3600)*1000 : 600*1000);
   }
 #endif
 

@@ -35,6 +35,7 @@ namespace mesh {
 #define PAYLOAD_VER_2       0x01   // FUTURE (eg. 2-byte hashes, 4-byte MAC ??)
 #define PAYLOAD_VER_3       0x02   // FUTURE
 #define PAYLOAD_VER_4       0x03   // FUTURE
+#define MAX_FLOOD_SENDERS     12
 #define NEWER_VER_ID_SIZE      8   // every newer version ends in 8 bytes that never change and identify the packet
 
 /**
@@ -58,11 +59,18 @@ public:
   bool final_hop_ack_resend;  // runtime-only: set when this node forwards the final relay hop
                               // of an ACK-producing direct packet (e.g. TXT_MSG). Allows exactly
                               // one ACK-cancellable resend from resendPacket(); not wire-serialized.
-  uint8_t _copies;   // further copies heard while this relay waits in the send queue
-  uint32_t _queued_at;       // runtime-only: when this relay was put in the send queue
   uint8_t _detours;          // runtime-only: how often this node has replaced a silent next hop
-  bool _quiet;               // runtime-only: send with little power, for people close to this repeater who hear no other
   bool _wants_detour;        // runtime-only: all resends are used up, this is the last wait for the next hop
+#ifdef NEIGHBOUR_MAPS
+  // runtime-only, for a flood that waits to be relayed: who has sent a copy so far.  See NeighbourMaps
+  uint8_t _senders[MAX_FLOOD_SENDERS][2];
+  uint8_t _num_senders;
+  uint8_t _from[2];          // who sent the first copy
+  bool _from_known;
+  bool _new_copy;            // another copy has arrived during the wait
+  bool _waited_again;
+  uint8_t _priority;         // in the send queue
+#endif
 
   /**
    * \brief calculate the hash of payload + type (and path_len for TRACE) and cache it.

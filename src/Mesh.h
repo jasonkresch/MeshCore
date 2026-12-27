@@ -41,6 +41,9 @@ protected:
   DispatcherAction onRecvPacket(Packet* pkt) override;
 
   virtual uint32_t getCADFailRetryDelay() const override;
+#ifdef CHANNEL_BACKOFF
+  virtual uint32_t getChannelBusyDelay(uint8_t tries) override;
+#endif
 
   /**
    * \brief  Decide what to do with received packet, ie. discard, forward, or hold
@@ -80,11 +83,23 @@ protected:
    */
   virtual uint8_t getExtraAckTransmitCount() const;
 
+#ifdef NEIGHBOUR_MAPS
   /**
-   * \returns  number of further copies of a flood to hear, while our own relay of it is still queued,
-   *           before that relay is dropped as redundant.  0 = never drop.
+   * \brief  A copy of a flood that we are about to relay, or are waiting to.  Remember in 'relay' who has sent it.
+   *         For the first copy, both are the same packet.
    */
-  virtual uint8_t getRelayCancelCopies() const { return 0; }
+  virtual void noteSenders(Packet* relay, const Packet* copy) { }
+
+  /**
+   * \returns  false if everybody who could hear our relay has the packet already, so that it can be left out
+   */
+  virtual bool isRelayNeeded(const Packet* relay) { return true; }
+
+  /**
+   * \brief  Called instead of logTx() for a relay that has been left out
+   */
+  virtual void onRelayLeftOut(Packet* relay) { }
+#endif
 
 #ifdef ENABLE_V2
   /**

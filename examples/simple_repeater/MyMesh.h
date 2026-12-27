@@ -78,7 +78,7 @@ struct NeighbourInfo {
 #endif
 
 #ifndef FIRMWARE_VERSION
-  #define FIRMWARE_VERSION   "v1.19.0-v2test2"
+  #define FIRMWARE_VERSION   "v1.19.0-v2test3"
 #endif
 
 #define PACKET_LOG_FILE  "/packet_log"
@@ -111,12 +111,14 @@ class MyMesh : public mesh::Mesh, public CommonCLICallbacks {
 #endif
 #ifdef ADAPTIVE_RELAY
   Dependents dependents;
+  uint32_t warm_up_secs = Dependents::WARM_UP_SECS;
 #endif
 #ifdef NEIGHBOUR_MAPS
   NeighbourMaps maps;
   unsigned long next_map = 0, next_map_discover = 0;
   bool map_sender_unknown = false;
   uint32_t n_detours = 0;
+  uint32_t n_left_out = 0;
   void sendNeighbourMap();
 #endif
   uint32_t uptimeSecs() const { return _ms->getMillis() / 1000; }
@@ -154,11 +156,11 @@ protected:
   bool allowPacketForward(const mesh::Packet* packet) override;
 #ifdef ADAPTIVE_RELAY
   bool isThinningGroupFloods() const override { return true; }
-  uint32_t getMaxGroupRelayAge() const override { return 6000; }
-  bool isSendingQuietCopies() const override { return _prefs.relay_cancel != RELAY_CANCEL_ON; }
-  bool mayLeaveOutRelays() const override { return _prefs.relay_cancel == RELAY_CANCEL_ON || getQuietReduction() > 0; }
-  int getQuietReduction() const;    // dB
-  void setQuiet(bool quiet) override;
+  bool mayLeaveOutRelays() const;
+  void noteSenders(mesh::Packet* relay, const mesh::Packet* copy) override { maps.noteSenders(relay, copy, _prefs.sf); }
+  bool isRelayNeeded(const mesh::Packet* relay) override;
+  void onRelayLeftOut(mesh::Packet* relay) override;
+  uint32_t getSecondWait(const mesh::Packet* relay) override { return mayLeaveOutRelays() ? getRetransmitDelay(relay) : 0; }
 #endif
   const char* getLogDateTime() override;
   void logRxRaw(float snr, float rssi, const uint8_t raw[], int len) override;
@@ -169,10 +171,6 @@ protected:
   int calcRxDelay(float score, uint32_t air_time) const override;
 
   uint32_t getRetransmitDelay(const mesh::Packet* packet) override;
-#if defined(ADAPTIVE_RELAY) && MAX_NEIGHBOURS
-  int countRecentNeighbours() const;
-  uint8_t getRelayCancelCopies() const override { return mesh::relayCancelCopies(countRecentNeighbours()); }
-#endif
   uint32_t getDirectRetransmitDelay(const mesh::Packet* packet) override;
 
   int getInterferenceThreshold() const override {
@@ -184,7 +182,7 @@ protected:
   bool isResendChannelActive() override;   // non-invasive resend LBT (preamble/RSSI, no CAD)
 
 #ifdef NEIGHBOUR_MAPS
-  uint8_t getMaxDetours() const override { return 2; }
+  uint8_t getMaxDetours() const override { return _prefs.maps_off ? 0 : 2; }
   bool findDetour(mesh::Packet* packet) override;
 #endif
 #ifdef RELAY_NEWER_VERSIONS
