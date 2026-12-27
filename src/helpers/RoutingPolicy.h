@@ -1,7 +1,7 @@
 #pragma once
 
 #include <Packet.h>
-#include <helpers/v2/V2Carrier.h>
+#include <helpers/v2/V2Native.h>
 
 namespace mesh {
 
@@ -19,7 +19,8 @@ inline bool isFloodHopLimitExceeded(const Packet* packet, uint8_t flood_max,
   if (hops >= flood_max) return true;
   if (packet->getRouteType() == ROUTE_TYPE_FLOOD && hops >= flood_max_unscoped) return true;
   if (packet->getRouteType() == ROUTE_TYPE_TRANSPORT_FLOOD && packet->transport_codes[0] == 0 && hops >= flood_max_unscoped) return true;  // scope 0, treat as unscoped
-  if (packet->getPayloadType() == PAYLOAD_TYPE_ADVERT && hops >= flood_max_advert) return true;
+  uint8_t advert_type = packet->getPayloadVer() == PAYLOAD_VER_2 ? (uint8_t)mcv2::ADVERT : PAYLOAD_TYPE_ADVERT;
+  if (packet->getPayloadType() == advert_type && hops >= flood_max_advert) return true;
   return false;
 }
 
@@ -29,6 +30,15 @@ inline bool isFloodHopLimitExceeded(const Packet* packet, uint8_t flood_max,
  */
 inline uint32_t stretchForLoad(uint32_t millis, float load) {
   return millis * (1.0f + 2.0f * (load > 0.8f ? 0.8f : load));
+}
+
+/**
+ * \brief  A version 2 flood collects the cost of its way.  So weak copies wait longer, to let better ones go first.
+ * \param  margin  how far the packet was above the weakest signal that can be decoded, in dB
+ */
+inline uint32_t weakCopyDelay(const Packet* packet, int margin, uint32_t airtime) {
+  if (packet->getPayloadVer() != PAYLOAD_VER_2 || margin >= 6) return 0;
+  return airtime * 3 * (margin < 0 ? 6 : 6 - margin) / 12;      // up to 1.5 times the airtime
 }
 
 /**
@@ -54,11 +64,23 @@ inline ReplyRoute chooseReplyRoute(bool inbound_is_flood, bool have_supplied_pat
 }
 
 /**
- * \returns  true for a version 2 packet of the given kind that travels inside a version 1 group data packet
+ * \brief  Looks at a version 2 packet, whether it is sent as such or inside a version 1 group data packet.
+ * \returns  the part that never changes on the way, or NULL if this is not one
  */
-inline bool isV2Carrier(const Packet* packet, mcv2::Kind kind) {
-  return packet->getPayloadType() == PAYLOAD_TYPE_GRP_DATA && packet->getPayloadVer() == PAYLOAD_VER_1 && packet->payload_len > 2
-    && packet->payload[0] == mcv2::CARRIER_MARKER && packet->payload[1] == (mcv2::VERSION_BITS | kind << 2);
+inline const uint8_t* viewV2(const Packet* packet, mcv2::Kind& kind, size_t& len) {
+  if (packet->getPayloadVer() == PAYLOAD_VER_1) {
+    return packet->getPayloadType() == PAYLOAD_TYPE_GRP_DATA ? mcv2::unwrapCarrier(packet->payload, packet->payload_len, kind, len) : NULL;
+  }
+  mcv2::Native native;
+  if (packet->getPayloadVer() != PAYLOAD_VER_2 || !native.parse(packet->getPayloadType(), packet->isRouteFlood(), packet->payload, packet->payload_len)) return NULL;
+  kind = native.kind;
+  len = native.fixed_len;
+  return native.fixed;
+}
+inline bool isV2(const Packet* packet, mcv2::Kind kind) {
+  mcv2::Kind k;
+  size_t len;
+  return viewV2(packet, k, len) && k == kind;
 }
 
 /**
@@ -66,16 +88,19 @@ inline bool isV2Carrier(const Packet* packet, mcv2::Kind kind) {
  *           can tell which message was confirmed.  It cannot check the receipt, but only a resend depends on this.
  */
 inline bool isV2ReceiptFor(const Packet* receipt, const Packet* message) {
-  return isV2Carrier(receipt, mcv2::RECEIPT) && isV2Carrier(message, mcv2::MESSAGE)
-    && receipt->payload_len >= 6 && message->payload_len >= 10 && memcmp(&receipt->payload[2], &message->payload[6], 4) == 0;
+  mcv2::Kind r, m;
+  size_t r_len, m_len;
+  const uint8_t *r_fixed = viewV2(receipt, r, r_len), *m_fixed = viewV2(message, m, m_len);
+  return r_fixed && m_fixed && r == mcv2::RECEIPT && m == mcv2::MESSAGE && r_len >= 4 && m_len >= 8 && memcmp(r_fixed, &m_fixed[4], 4) == 0;
 }
 
-// The type numbers below are those of version 1.  A later version may use the same number for something else.
 inline bool isGroupFlood(const Packet* packet) {
+  if (!packet->isRouteFlood()) return false;
+  mcv2::Kind kind;
+  size_t len;
+  if (viewV2(packet, kind, len) && kind <= mcv2::LOCAL) return kind == mcv2::GROUP;
   uint8_t type = packet->getPayloadType();
-  return packet->isRouteFlood() && packet->getPayloadVer() == PAYLOAD_VER_1
-    && (type == PAYLOAD_TYPE_GRP_TXT || type == PAYLOAD_TYPE_GRP_DATA)
-    && !isV2Carrier(packet, mcv2::MESSAGE) && !isV2Carrier(packet, mcv2::RECEIPT) && !isV2Carrier(packet, mcv2::ROUTE);
+  return packet->getPayloadVer() == PAYLOAD_VER_1 && (type == PAYLOAD_TYPE_GRP_TXT || type == PAYLOAD_TYPE_GRP_DATA);
 }
 
 /**
@@ -83,7 +108,9 @@ inline bool isGroupFlood(const Packet* packet) {
  *           Group messages, adverts and anything unknown can wait.
  */
 inline bool isUrgentFlood(const Packet* packet) {
-  return packet->getPayloadVer() == PAYLOAD_VER_1 && packet->getPayloadType() != PAYLOAD_TYPE_ADVERT && !isGroupFlood(packet);
+  if (isGroupFlood(packet)) return false;
+  if (packet->getPayloadVer() == PAYLOAD_VER_1) return packet->getPayloadType() != PAYLOAD_TYPE_ADVERT;
+  return packet->getPayloadVer() == PAYLOAD_VER_2 && packet->getPayloadType() != mcv2::ADVERT;
 }
 
 /**

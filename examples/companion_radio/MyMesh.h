@@ -69,6 +69,10 @@
 #include <helpers/BaseChatMesh.h>
 #ifdef TELL_HOME_REPEATER
   #include <helpers/Dependents.h>
+  #include <helpers/NeighbourMaps.h>
+#endif
+#ifdef ADAPTIVE_RETRY
+  #include <helpers/RoutingPolicy.h>
 #endif
 #include <helpers/TransportKeyStore.h>
 #include <helpers/MeshEventListener.h>
@@ -189,6 +193,14 @@ protected:
   bool isV2Enabled() const override { return v2_tested && !_prefs.v2_disabled; }
   bool saveV2States() override;
   void onV2StateChanged() override;
+  bool saveV2Keys() override;
+  void loadV2Keys();
+  void onV2Notice(const ContactInfo& contact, const char* text) override;
+#ifdef V2_NATIVE
+  bool isV2NativeAllowed() const override { return !_prefs.v2_native_off; }
+  void saveV2Area() override { _store->saveV2Blob("/v2area", 1, (const uint8_t *)&v2_area, sizeof(v2_area)); }
+  int getMargin(const mesh::Packet* packet) const override { return (int)(packet->getSNR() + 2.5f*(_prefs.sf - 4)); }
+#endif
 #endif
 
   void clearPendingReqs() {
@@ -237,6 +249,7 @@ private:
 #ifdef ENABLE_V2
   bool handleV2Command(const char* command, char* reply);
   unsigned long dirty_v2_expiry = 0;
+  uint32_t v2_group_saved[2];
   bool v2_tested = false;    // the cryptography gave the right results at start
 #endif
 

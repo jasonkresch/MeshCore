@@ -18,6 +18,10 @@ class SimpleMeshTables : public mesh::MeshTables {
   int _next_ack_idx;
   uint32_t _direct_dups, _flood_dups;
 
+  // A later version may use the same type number for something else
+  static bool isAck(const mesh::Packet* packet) {
+    return packet->getPayloadType() == PAYLOAD_TYPE_ACK && packet->getPayloadVer() == PAYLOAD_VER_1 && packet->payload_len > 0;
+  }
   // The key of an ACK is the start of its payload, never more than ACK_KEY_LEN bytes.
   static uint8_t ackKeyLen(const mesh::Packet* packet) {
     return (packet->payload_len < ACK_KEY_LEN) ? (uint8_t)packet->payload_len : (uint8_t)ACK_KEY_LEN;
@@ -65,7 +69,7 @@ public:
     //
     // Note: wasSeen() is a pure predicate and does NOT insert. Every miss must be
     // followed by markSeen() at the call site to record the packet (see Mesh.cpp).
-    if (packet->getPayloadType() == PAYLOAD_TYPE_ACK && packet->payload_len > 0) {
+    if (isAck(packet)) {
       int i = findAck(packet->payload, ackKeyLen(packet));
       if (i >= 0) {
         if (packet->isRouteDirect()) {
@@ -98,7 +102,7 @@ public:
   }
 
   void markSeen(const mesh::Packet* packet) override {
-    if (packet->getPayloadType() == PAYLOAD_TYPE_ACK && packet->payload_len > 0) {
+    if (isAck(packet)) {
       uint8_t len = ackKeyLen(packet);
       memset(_acks[_next_ack_idx], 0, ACK_KEY_LEN);
       memcpy(_acks[_next_ack_idx], packet->payload, len);
@@ -113,7 +117,7 @@ public:
   }
 
   void clear(const mesh::Packet* packet) override {
-    if (packet->getPayloadType() == PAYLOAD_TYPE_ACK && packet->payload_len > 0) {
+    if (isAck(packet)) {
       int i;
       while ((i = findAck(packet->payload, ackKeyLen(packet))) >= 0) _ack_lens[i] = 0;   // can be in here more than once
     } else {

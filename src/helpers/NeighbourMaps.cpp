@@ -1,3 +1,5 @@
+#ifdef NEIGHBOUR_MAPS
+
 #include <helpers/NeighbourMaps.h>
 #include <stdio.h>
 
@@ -161,6 +163,9 @@ bool NeighbourMaps::findDetour(const mesh::Identity& self, mesh::Packet* packet,
 
 static bool sameId(const uint8_t* a, const uint8_t* b) { return a[0] == b[0] && a[1] == b[1]; }
 
+static bool mayBeSender(const mesh::Packet* relay, const uint8_t* id) {
+  return memchr(relay->_maybe_senders, id[0], relay->_num_maybe_senders) != NULL;
+}
 static bool isSender(const mesh::Packet* relay, const uint8_t* id) {
   for (int i = 0; i < relay->_num_senders; i++) if (sameId(relay->_senders[i], id)) return true;
   return false;
@@ -168,7 +173,7 @@ static bool isSender(const mesh::Packet* relay, const uint8_t* id) {
 
 void NeighbourMaps::noteSenders(mesh::Packet* relay, const mesh::Packet* copy, uint8_t sf) const {
   if (relay == copy) {
-    relay->_num_senders = 0;
+    relay->_num_senders = relay->_num_maybe_senders = 0;
     relay->_from_known = false;
   }
   int size = copy->getPathHashSize(), count = copy->getPathHashCount();
@@ -176,6 +181,12 @@ void NeighbourMaps::noteSenders(mesh::Packet* relay, const mesh::Packet* copy, u
 
   // Anybody could write such a path, so go by it only if it fits a repeater that we know, and its usual signal
   int last = findLastHop(copy);
+  if (last == -1) return;
+  if (size == 1) {
+    for (int i = 0; i < count && relay->_num_maybe_senders < MAX_FLOOD_SENDERS; i++) {
+      if (!mayBeSender(relay, &copy->path[i])) relay->_maybe_senders[relay->_num_maybe_senders++] = copy->path[i];
+    }
+  }
   if (last < 0 || _entries[last].key_len < 2) return;
   int difference = (int)marginOf(copy->getSNR(), sf) - _entries[last].in_x16 / 16;
   if (abs(difference) > ODD_SIGNAL) return;
@@ -184,11 +195,9 @@ void NeighbourMaps::noteSenders(mesh::Packet* relay, const mesh::Packet* copy, u
     memcpy(relay->_from, _entries[last].pub_key, 2);
     relay->_from_known = true;
   }
-  for (int i = 0; i < count && relay->_num_senders < MAX_FLOOD_SENDERS; i++) {
+  for (int i = size >= 2 ? 0 : count - 1; i < count && relay->_num_senders < MAX_FLOOD_SENDERS; i++) {
     const uint8_t* id = i == count - 1 ? _entries[last].pub_key : &copy->path[i*size];
-    if ((size >= 2 || i == count - 1) && !isSender(relay, id)) {        // 1 byte is too little to tell repeaters apart
-      memcpy(relay->_senders[relay->_num_senders++], id, 2);
-    }
+    if (!isSender(relay, id)) memcpy(relay->_senders[relay->_num_senders++], id, 2);
   }
 }
 
@@ -205,7 +214,7 @@ bool NeighbourMaps::hearsUs(const Entry& e, bool has_map) {
 }
 
 bool NeighbourMaps::isEverybodyCovered(const mesh::Packet* relay, uint32_t now) const {
-  if ((_dropped_at && now - _dropped_at < MAX_AGE_SECS) || relay->_num_senders == 0) return false;
+  if ((_dropped_at && now - _dropped_at < MAX_AGE_SECS) || (relay->_num_senders == 0 && relay->_num_maybe_senders == 0)) return false;
   for (int i = 0; i < _num; i++) {
     const Entry& e = _entries[i];
     bool has_map = isCurrent(e, now);
@@ -214,9 +223,13 @@ bool NeighbourMaps::isEverybodyCovered(const mesh::Packet* relay, uint32_t now) 
     if (!has_map) return false;           // no telling what this one has heard
 
     // The fewer links it has, the less it can be left to chance: 5% for each, up to 50%
-    uint32_t missed = 1 << 16, limit = (e.num_links < 10 ? e.num_links : 10) * (1 << 16) / 20;
+    uint32_t missed = mayBeSender(relay, e.pub_key) ? (1 << 16) * (100 - TRUST_IN_1_BYTE) / 100 : 1 << 16;
+    uint32_t limit = (e.num_links < 10 ? e.num_links : 10) * (1 << 16) / 20;
     for (int k = 0; k < e.num_links && missed > limit; k++) {
-      if (isSender(relay, e.links[k].id)) missed = missed * lossAt(e.links[k].in) / 256;
+      uint32_t loss = 256;
+      if (isSender(relay, e.links[k].id)) loss = lossAt(e.links[k].in);
+      else if (mayBeSender(relay, e.links[k].id)) loss = 256 - (256 - lossAt(e.links[k].in)) * TRUST_IN_1_BYTE / 100;
+      missed = missed * loss / 256;
     }
     if (missed > limit) return false;
   }
@@ -263,7 +276,7 @@ int NeighbourMaps::getTurn(const mesh::Identity& self, const mesh::Packet* relay
     }
     if (theirs > ours || (theirs == ours && memcmp(e.pub_key, self.pub_key, PUB_KEY_SIZE) < 0)) turn++;
   }
-  return turn;
+  return relay->getPathHashCount() > 1 ? 2*turn : turn;       // who else has heard a person is a guess
 }
 
 int NeighbourMaps::count(uint32_t now, int& with_map) const {
@@ -290,3 +303,5 @@ void NeighbourMaps::format(char* dest, int max_len, uint32_t now) const {
   }
   if (len) dest[len - 1] = 0; else strcpy(dest, "none");
 }
+
+#endif

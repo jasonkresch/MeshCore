@@ -1,7 +1,7 @@
 #pragma once
 
 #include <Dispatcher.h>
-#include <helpers/v2/V2Carrier.h>
+#include <helpers/v2/V2Native.h>
 
 namespace mesh {
 
@@ -26,10 +26,18 @@ public:
  *     and provides virtual methods for sub-classes on handling incoming, and also preparing outbound Packets.
 */
 class Mesh : public Dispatcher {
-  void cancelRedundantRelay(const Packet* pkt);
+  void cancelRedundantRelay(const Packet* pkt, int native_cost = 256);
+#ifdef V2_NATIVE
+  DispatcherAction onRecvNative(Packet* pkt);
+  void sendHopReceipt(const mcv2::Native& received);
+  void onHopFailed(Packet* pkt) override;
+#endif
   RTCClock* _rtc;
   RNG* _rng;
   MeshTables* _tables;
+
+  float unknown_load = 0;            // share of the past minute spent on relaying versions that we do not know
+  uint32_t last_unknown = 0;
 
   void removeSelfFromPath(Packet* packet);
   void routeDirectRecvAcks(Packet* packet, uint32_t delay_millis);
@@ -42,6 +50,7 @@ protected:
   void onPacketExpired(Packet* pkt) override;
 
   virtual uint32_t getCADFailRetryDelay() const override;
+  virtual uint8_t getFloodIdSize(const Packet* packet, uint8_t wanted) const { return wanted; }     // bytes for each repeater in the path
 #ifdef CHANNEL_BACKOFF
   virtual uint32_t getChannelBusyDelay(uint8_t tries) override;
 #endif
@@ -104,11 +113,35 @@ protected:
 
 #ifdef ENABLE_V2
   /**
-   * \brief  A version 2 packet arrived inside a version 1 group data packet.
-   * \param  fixed  the part that follows the version 2 header byte
+   * \brief  A version 2 packet arrived, as such or inside a version 1 group data packet.
+   * \param  fixed  the part that never changes on the way
    * \returns  true if it was for this node, so that it is not passed on
    */
-  virtual bool onV2CarrierRecv(Packet* packet, mcv2::Kind kind, const uint8_t* fixed, size_t len) { return false; }
+  virtual bool onV2Recv(Packet* packet, mcv2::Kind kind, const uint8_t* fixed, size_t len) { return false; }
+  virtual bool isForUsV2(mcv2::Kind kind, const uint8_t* fixed) const { return false; }
+
+  /**
+   * \brief  Another copy of a version 2 flood, or the first.  For the recipient, who chooses the best route.
+   * \param  cost  of the route that this copy has taken to us
+   */
+  virtual void onV2FloodCopy(const Packet* packet, const uint8_t* tag, uint8_t cost) { }
+#endif
+
+#ifdef V2_NATIVE
+  /**
+   * \returns  how far the packet was above the weakest signal that can be decoded, in dB
+   */
+  virtual int getMargin(const Packet* packet) const { return (int)packet->getSNR() + 10; }
+
+  /**
+   * \brief  An advert sent as version 2: public key, time, data, signature
+   */
+  bool onNativeAdvertRecv(Packet* packet, const uint8_t* fixed, size_t len);
+
+  /**
+   * \brief  A packet of ours has not got past its first hop
+   */
+  virtual void onRouteBroken(const uint8_t* tag) { }
 #endif
 
   /**
@@ -235,6 +268,9 @@ public:
   Packet* createRawData(const uint8_t* data, size_t len);
   Packet* createTrace(uint32_t tag, uint32_t auth_code, uint8_t flags = 0);
   Packet* createControlData(const uint8_t* data, size_t len);
+#ifdef V2_NATIVE
+  Packet* createNativeAdvert(const LocalIdentity& id, const uint8_t* app_data, size_t app_data_len);
+#endif
 
   /**
    * \brief  send a locally-generated Packet with flood routing

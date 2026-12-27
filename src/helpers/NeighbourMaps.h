@@ -37,6 +37,7 @@ public:
   static const uint32_t GONE_OLD_SECS = 3*24*60*60;    // an older repeater may send nothing but an advert every 47 hours
   static const int ODD_SIGNAL = 10;              // a signal that differs by more than this from what is usual may be from somebody else
   static const int MAX_TURN = 8;
+  static const int TRUST_IN_1_BYTE = 60;         // percent: that an ID of 1 byte in a path belongs to the neighbour that it fits
 
   // Times ('now') are in seconds since start.
 
@@ -85,7 +86,7 @@ public:
 
   /**
    * \brief  How many of our neighbours should relay this before us, because theirs would reach more repeaters that lack it?
-   * \returns  0..MAX_TURN, or -1 if we cannot tell: there are no maps yet, or it is not clear which neighbour sent the first copy
+   * \returns  the time to leave to them, in halves of the packet's airtime: 0..2*MAX_TURN, or -1 if we cannot tell: there are no maps yet, or it is not clear which neighbour sent the first copy
    */
   int getTurn(const mesh::Identity& self, const mesh::Packet* relay, uint32_t now) const;
 

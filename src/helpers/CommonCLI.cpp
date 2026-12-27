@@ -184,17 +184,22 @@ void CommonCLI::savePrefs() {
   _prefs->clearDirty();
 }
 
+static uint8_t encodeAdvert(AdvertDataBuilder& builder, const NodePrefs* prefs, uint8_t* app_data) {
+  if (prefs->v2_native_off) builder.setFeat1(ADV_CAPABILITIES & ~ADV_CAP_V2_NATIVE_OK);
+  return builder.encodeTo(app_data);
+}
+
 uint8_t CommonCLI::buildAdvertData(uint8_t node_type, uint8_t* app_data) {
   if (_prefs->advert_loc_policy == ADVERT_LOC_NONE) {
     AdvertDataBuilder builder(node_type, _prefs->node_name);
-    return builder.encodeTo(app_data);
+    return encodeAdvert(builder, _prefs, app_data);
   } else if (_prefs->advert_loc_policy == ADVERT_LOC_SHARE && (_sensors->node_lat != 0 || _sensors->node_lon != 0)) {
     // No GPS fix yet (or no GPS in this build) leaves 0,0: fall back to the configured position.
     AdvertDataBuilder builder(node_type, _prefs->node_name, _sensors->node_lat, _sensors->node_lon);
-    return builder.encodeTo(app_data);
+    return encodeAdvert(builder, _prefs, app_data);
   } else {
     AdvertDataBuilder builder(node_type, _prefs->node_name, _prefs->node_lat, _prefs->node_lon);
-    return builder.encodeTo(app_data);
+    return encodeAdvert(builder, _prefs, app_data);
   }
 }
 

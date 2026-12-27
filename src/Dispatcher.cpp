@@ -195,7 +195,7 @@ bool Dispatcher::tryParsePacket(Packet* pkt, const uint8_t* raw, int len) {
   int i = 0;
 
   pkt->header = raw[i++];
-  if (pkt->getPayloadVer() > PAYLOAD_VER_1 && !isRelayingNewerVersions()) {
+  if (pkt->getPayloadVer() > NEWEST_KNOWN_VER && !isRelayingNewerVersions()) {
     MESH_DEBUG_PRINTLN("%s Dispatcher::checkRecv(): unsupported packet version", getLogDateTime());
     return false;
   }
@@ -462,12 +462,14 @@ void Dispatcher::checkSend() {
 bool Dispatcher::settleBeforeSend(Packet* pending, uint32_t now) {
   if (pending->_wants_detour) {
     _mgr->getNextOutbound(now);     // same 'now' as the peek: this is 'pending'
-    if (findDetour(pending)) {      // a new next hop, so everything begins again
+    if (pending->_detours < getMaxDetours() && pending->getPathHashCount() > 1 && findDetour(pending)) {      // a new next hop, so everything begins again
+      if (pending->getPayloadVer() == PAYLOAD_VER_2) pending->payload[0] |= mcv2::ROUTE_CHANGED;
       pending->_wants_detour = false;
       pending->_detours++;
       pending->sending_attempts = 0;
       _mgr->queueOutbound(pending, 0, now);
     } else {
+      onHopFailed(pending);
       releasePacket(pending);
     }
     return true;
@@ -594,8 +596,10 @@ bool Dispatcher::resendPacket(mesh::Packet *packet) {
   }
 
   // The last resend has gone out.  Wait once more for the next hop, and then look for a way around it.
-  if (packet->isRouteDirect() && packet->getPathHashCount() > 1 && packet->sending_attempts > 0 && packet->_detours < getMaxDetours()
-      && packet->getPayloadType() != PAYLOAD_TYPE_TRACE) {
+  // For version 2, also if there can be none: then the sender will be told.
+  bool is_native = packet->getPayloadVer() == PAYLOAD_VER_2;
+  if (packet->isRouteDirect() && (packet->getPathHashCount() > 1 || is_native) && packet->sending_attempts > 0
+      && (packet->_detours < getMaxDetours() || is_native) && (packet->getPayloadType() != PAYLOAD_TYPE_TRACE || is_native)) {
     uint32_t airtime = _radio->getEstAirtimeFor(packet->getPathByteLen() + packet->payload_len + 2);
     packet->_wants_detour = true;
     _mgr->queueOutbound(packet, 1, futureMillis((int)resendWindowFor((uint16_t)airtime, packet->sending_attempts)));
@@ -613,7 +617,7 @@ bool Dispatcher::nextHopKey(const Packet* packet, const uint8_t*& key, uint8_t& 
   key_len = 0;
   if (!packet->isRouteDirect()) return false;
 
-  if (packet->getPayloadType() == PAYLOAD_TYPE_TRACE) {
+  if (packet->getPayloadType() == PAYLOAD_TYPE_TRACE && packet->getPayloadVer() == PAYLOAD_VER_1) {
     if (packet->payload_len < 9) return false;
     const uint8_t sz = (packet->payload[8] & 0x03);    // bytes per route entry: 1 << sz
     const uint32_t ofs = 9 + ((uint32_t)(packet->path_len & 0x3F) << sz);   // entry of the hop after us

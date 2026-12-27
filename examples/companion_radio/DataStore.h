@@ -45,6 +45,8 @@ public:
 #ifdef ENABLE_V2
   void loadV2States(DataStoreHost* host);
   bool saveV2States(DataStoreHost* host);
+  bool loadV2Blob(const char* name, uint16_t version, uint8_t* data, size_t len);     // on failure, 'data' may be half filled
+  bool saveV2Blob(const char* name, uint16_t version, const uint8_t* data, size_t len);
 #endif
   void saveChannels(DataStoreHost* host);
   void migrateToSecondaryFS();

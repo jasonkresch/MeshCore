@@ -4,18 +4,23 @@ This branch is an experiment for the [MeshCore version 2 proposal](https://githu
 
 > **Do not rely on the encryption yet.** Nobody has reviewed it, and it has been tested on a PC much more than on radios.
 
-> **Do not put the repeater build on a network that people use.** Simulations of [networks shaped like real ones](https://github.com/jasonkresch/meshcore-v2-proposal/blob/main/docs/real-networks.md) show that a well-connected repeater with this build leaves out relays that small repeaters around it need, and that it waits too long. `set relay.cancel off` prevents the first, but not the second. The rule will be replaced. On a separate frequency, with a few radios of your own, neither matters.
+> **Keep it on a frequency of its own for now.** The rules for relaying were tried on simulated networks and on a PC, not on radios. All test devices need the same version of this firmware: messages from earlier test builds are not always understood.
 
 What it adds to MeshCore 1.19 (`dev` of 26 December 2026):
 
 | | Where | What you should notice |
 |---|---|---|
-| Private messages in version 2 | companions | `[v2]` beside the sender's name on the screen, once both sides have this firmware |
-| Retry at each hop ([MeshCore PR #2670](https://github.com/meshcore-dev/MeshCore/pull/2670) by Florian Sager) | both | fewer messages that need the app to try again |
-| Less needless relaying | repeater | nothing on a small network: it starts with 6 neighbouring repeaters |
-| Private messages before group messages when it is busy | repeater | only on a busy channel |
+| Retry at each hop ([MeshCore PR #2670](https://github.com/meshcore-dev/MeshCore/pull/2670) by Florian Sager, his code) | all | fewer messages that need the app to try again |
+| Detours around a silent repeater | repeater | a message still arrives when a repeater on its way is switched off |
+| Taking turns, and leaving out relays that nobody needs | repeater | `get relay.cancel` counts them, but not in the first 15 hours |
+| Home repeater: whoever hears few repeaters tells the best one, and that one never stays silent | companion, room server, sensor | `get home.repeater` |
+| Channel sensing (`cad`) is on | all | switched on once at the first start, and then as you set it |
+| Private messages in version 2 | companion | `[v2]` beside the sender's name on the screen, once both sides have this firmware |
+| Fresh keys now and then | companion | nothing. `get v2 <name>` shows how often |
+| Version 2 packets as such, instead of inside version 1 | all | nothing. `get v2.native` tells how far the area is |
+| Secure and signed group channels | companion | see [below](#secure-group-channels) |
 
-Group messages, room servers, repeater logins, commands, telemetry and adverts still work as in version 1. The phone app needs no change.
+Repeater logins, requests, commands and telemetry still work as in version 1. The phone app needs no change.
 
 ## The files
 
@@ -24,6 +29,7 @@ Group messages, room servers, repeater logins, commands, telemetry and adverts s
 | `RAK_4631_companion_radio_ble_v2_test` | a node that you use with the phone app over Bluetooth |
 | `RAK_4631_companion_radio_usb_v2_test` | the same over USB, for a computer |
 | `RAK_4631_repeater_v2_test` | a repeater |
+| `RAK_4631_room_server_v2_test`, `RAK_4631_sensor_v2_test` | a room server or sensor. All that is new there is channel sensing, hop retries and the home repeater |
 
 They are for the RAK4631 and devices built on it, such as the WisMesh Pocket. GitHub builds them for every change: open the latest run of [Version 2 prototype](../../../actions/workflows/v2-prototype.yml) and scroll down to *Artifacts* (you have to be signed in).
 
@@ -70,7 +76,26 @@ Send a flood advert from every companion after installing, because the advert is
 
 **6. Going back.** Install the normal firmware on one companion that has already used version 2. Until it sends an advert, the others refuse its messages, and it cannot read theirs. After that everything should work in version 1.
 
-**7. Long messages.** The longest the app allows, and some with emoji or non-Latin letters.
+**7. A repeater fails.** Put two repeaters between two companions, both within reach of both. Write a few messages, then switch off the repeater that `get maps` or the app shows in the route. The next message should still arrive, a few seconds later than usual. On a repeater that had to go around another one, `get detours` counts it.
+
+**8. Leaving out relays.** This needs three or more repeaters within reach of each other. Enter `set relay.cancel now` on each, wait an hour until all have exchanged two maps (or enter `send.map` on each twice), and send group messages. `get relay.cancel` counts the relays left out. Every companion should still receive every message, wherever it is. **If one doesn't, that is the most valuable thing you can report,** with the answers of `get maps` and `get relay.cancel` from the repeaters around it.
+
+**9. Fresh keys.** After about four messages back and forth, `get v2 <name>` should say `keys renewed: 1 times` on both sides. Restart one side in the middle of it and try again.
+
+**10. Version 2 as such.** Normally an area needs weeks to switch over. To try it now, enter `v2.area 2` on both companions, after every repeater has sent an advert that they have heard. `get v2` then counts messages sent `native`. The setting lasts until the next change by itself.
+
+**11. Long messages.** The longest the app allows, and some with emoji or non-Latin letters.
+
+## Secure group channels
+
+The name of a channel decides. This works with today's app, because the name travels with the channel's key when you share it as a link or QR code:
+
+| The name begins with | What it means |
+|---|---|
+| `v2:` | The group's messages use version 2: proper encryption, and no replays. Everybody in it needs this firmware |
+| `v2s:` | Also, each message is signed by its author. Without a valid signature from a contact of yours, the name is shown as `A1B2 (unknown)` |
+
+Create a private channel called, for example, `v2:family` with a random key in the app, and share it with the others. Members with other firmware see nothing, and what they write is not shown. A signed message can have up to 101 characters. Names come from your contacts, so you see `A1B2` instead of a name for somebody whose advert you haven't received.
 
 ## Looking inside
 
@@ -79,25 +104,45 @@ These commands show what a companion is doing:
 | Command | Answer |
 |---|---|
 | `get v2` | on or off, how many contacts get version 2, and counts of messages |
-| `get v2 Alice` | what the next message to Alice will use, and the counters |
+| `get v2 Alice` | what the next message to Alice will use, the counters, and how often keys were renewed |
 | `set v2 off` | use version 1 only. Send an advert afterwards |
+| `v2.restart Alice` | begin anew with Alice, if nothing gets through any more |
+| `get v2.native`, `set v2.native off` | whether version 2 is sent as such, and how far the area is |
+| `get home.repeater`, `set home.repeater off` | which repeater you depend on, and whether to tell it |
 
 There are two ways to enter them:
 
 - With [meshcore-cli](https://github.com/meshcore-dev/meshcore-cli) on a computer, over Bluetooth or USB: `meshcore-cli cli "get v2"`
 - In the console of the flasher page, or any serial terminal: restart the companion, hold its button down within the first 8 seconds until "CLI Rescue" appears on the USB port (115200 baud), then type. Restart it when done.
 
-In the answer to `get v2`, `repeats` counts further attempts at a message that had already arrived, which were shown only once. `v1 refused` counts version 1 messages in the name of a contact that uses version 2; it should stay 0 except in test 6, or after somebody removed a contact and added it again. If it says `SELF-TEST FAILED`, the encryption gave a wrong result at start and version 2 stays off: please report that. `stack` is the least memory that was ever left to the main program. Please report it if it drops below 500.
+And a repeater, in a serial terminal or by remote management:
+
+| Command | Answer |
+|---|---|
+| `get maps` | the neighbours, how well each is heard, how well it hears this repeater, and the number of links in its map |
+| `get relay.cancel` | the setting, how many depend on this repeater, and how many relays were left out |
+| `set relay.cancel off` | relay everything, as today |
+| `set relay.timing manual` | use `txdelay` and `rxdelay` again |
+| `set maps off` | send no maps. Then it relays everything, and takes no detours |
+| `get detours` | how often it went around a silent repeater |
+| `get v2.native`, `set v2.native off` | as for companions |
+
+In the answer to `get v2`, `repeats` counts further attempts at a message that had already arrived, which were shown only once. `v1 refused` counts version 1 messages in the name of a contact that uses version 2; it should stay 0 except in test 6, or after somebody removed a contact and added it again. `unreadable` counts messages that seemed to be for this radio, but open with none of its keys. If it says `SELF-TEST FAILED`, the encryption gave a wrong result at start and version 2 stays off: please report that. `stack` is the least memory that was ever left to the main program. Please report it if it drops below 500.
+
+A message in a chat that begins with `[Notice from your own radio]` is just that. It tells you that a contact has started over with new keys, or has gone back to old firmware. Apps have no better place for it yet.
 
 ## Known limits
 
-- Only private messages between companions use version 2. The route to a contact is still also learned from version 1 packets.
-- After removing a contact and adding it again, old messages from that contact, recorded by someone, could be shown once more. The same holds if the storage is erased.
-- If the storage is erased and the identity restored, the clock must be right before the first message is sent. The app sets it on connecting. If a contact still does not get your messages afterwards, it should remove you and add you again.
-- The marker byte (`F2`) and the advert bits are not agreed with the MeshCore developers and may change. Then all test devices need the new firmware.
+- Requests, logins, commands and telemetry still use version 1.
+- Keys are renewed with up to 32 contacts. With any others, the long-term keys stay in use.
+- Erased keys may remain in flash storage until its pages are used again.
+- After removing a contact and adding it again, old messages from that contact, recorded by someone, could be shown once more.
+- If the storage is erased and the identity restored, the clock must be right before the first message is sent. The app sets it on connecting.
+- Anybody can write repeaters' names into the path of a packet. Somebody close to a repeater, with a signal as strong as one of its neighbours, can make it believe that a packet has been relayed. Then it may leave out its own relay. It takes a transmitter on the spot, and `set relay.cancel off` prevents it.
+- The marker byte (`F2`), the advert bits and the control packets (`A0`, `B0`) are not agreed with the MeshCore developers and may change. Then all test devices need the new firmware.
 
 ## How it was tested so far
 
-[`test/v2_network`](../test/v2_network) runs the real message code of this branch and of version 1.19.0 on one simulated radio network: every combination of old and new, one frame in three lost, restarts, failing storage, changed and repeated frames, and going back. [`test/v2_crypto`](../test/v2_crypto) checks the cryptography against published test vectors. [`test/v2_storage`](../test/v2_storage) cuts the power at every step of saving. [`test/flasher`](../test/flasher) compares the web flasher with Adafruit's own tool. None of them says anything about timing on the air, range, or how it does on a busy channel.
+[`test/v2_network`](../test/v2_network) runs the real message code of this branch and of version 1.19.0 on one simulated radio network: every combination of old and new, lost frames, restarts at every point of a key renewal, failing or lost storage, changed, forged and repeated frames, repeaters that die, people who move, and an area switching over in four simulated months. [`test/v2_crypto`](../test/v2_crypto) checks the cryptography against published test vectors. [`test/v2_storage`](../test/v2_storage) cuts the power at every step of saving. [`test/flasher`](../test/flasher) compares the web flasher with Adafruit's own tool. None of them says anything about timing on the air, range, or how it does on a busy channel.
 
 Written with Claude (Anthropic).

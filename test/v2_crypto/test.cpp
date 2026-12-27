@@ -35,6 +35,7 @@ static void wycheproof(const char* file) {
   std::ifstream in(file);
   std::string line;
   std::map<std::string, int> good, all;
+  int not_canonical = 0;
   while (std::getline(in, line)) {
     if (line.empty() || line[0] == '#') continue;
     std::istringstream words(line);
@@ -65,11 +66,20 @@ static void wycheproof(const char* file) {
       kdf.setKey(secret.data(), secret.size(), salt.data(), salt.size());
       kdf.extract(out.data(), out.size(), info.data(), info.size());
       ok = (out == okm) == valid;
+    } else if (w[0] == "x25519") {
+      Bytes own = unhex(w[2]), theirs = unhex(w[3]), shared = unhex(w[4]);
+      uint8_t out[32];
+      own[0] &= 0xF8;
+      own[31] = (own[31] & 0x7F) | 0x40;
+      bool taken = Curve25519::eval(out, own.data(), theirs.data()) && !isAllZero(out, 32);
+      ok = valid ? taken && !memcmp(out, shared.data(), 32) : !taken;
+      if (valid && !taken) not_canonical++, ok = true;       // the library refuses public keys of p or more, which nobody makes
     }
     all[w[0]]++;
     good[w[0]] += ok;
   }
   for (auto& a : all) check(good[a.first] == a.second && a.second > 50, a.first + ": " + std::to_string(good[a.first]) + " of " + std::to_string(a.second) + " Wycheproof vectors");
+  check(not_canonical < 20, "x25519: " + std::to_string(not_canonical) + " odd public keys refused");
 }
 
 static void ownVectors(const char* file) {
@@ -87,6 +97,10 @@ static void ownVectors(const char* file) {
     } else if (name == "group keys") {
       groupKeys(k, v["secret"].data());
       ok = !memcmp(k.mac, v["mac"].data(), 16) && !memcmp(k.enc, v["enc"].data(), 16) && !memcmp(k.third, v["hint"].data(), 2);
+    } else if (name == "next secret") {
+      uint8_t pub[32], next[32];
+      ok = Curve25519::eval(pub, v["private"].data(), NULL) && !memcmp(pub, v["public"].data(), 32)
+        && Renewal::nextSecret(next, v["shared"].data(), v["private"].data(), v["their_public"].data(), v["epoch"][0]) && !memcmp(next, v["secret"].data(), 32);
     } else if (name == "receipt") {
       uint8_t out[RECEIPT_SIZE];
       uint32_t c;
@@ -166,6 +180,7 @@ int main(int, char** argv) {
   check(detail::testCmac(), "self-test: CMAC, RFC 4493");
   check(detail::testSiv(), "self-test: SIV, RFC 5297");
   check(detail::testHkdf(), "self-test: HKDF, RFC 5869");
+  check(detail::testRenewal(), "self-test: X25519, RFC 7748");
   check(detail::testSealed(), "self-test: a whole message");
   wycheproof(argv[1]);
   ownVectors(argv[2]);

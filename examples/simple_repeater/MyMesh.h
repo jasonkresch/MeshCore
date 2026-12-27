@@ -35,6 +35,9 @@
 #ifdef ADAPTIVE_RELAY
   #include <helpers/Dependents.h>
 #endif
+#ifdef V2_NATIVE
+  #include <helpers/v2/V2Area.h>
+#endif
 #include <helpers/AdvertDataHelpers.h>
 #include <helpers/ArduinoHelpers.h>
 #include <helpers/ClientACL.h>
@@ -126,6 +129,12 @@ class MyMesh : public mesh::Mesh, public CommonCLICallbacks {
   uint32_t n_left_out = 0;
   void sendNeighbourMap();
 #endif
+#ifdef V2_NATIVE
+  mcv2::AreaWatch v2_area;
+  uint8_t n_flood_adverts = 0;
+  void loadV2Area();
+  void saveV2Area();
+#endif
   uint32_t uptimeSecs() const { return _ms->getMillis() / 1000; }
   CayenneLPP telemetry;
   unsigned long set_radio_at, revert_radio_at;
@@ -149,7 +158,7 @@ class MyMesh : public mesh::Mesh, public CommonCLICallbacks {
   uint8_t handleAnonClockReq(const mesh::Identity& sender, uint32_t sender_timestamp, const uint8_t* data, size_t data_len);
   int handleRequest(ClientInfo* sender, uint32_t sender_timestamp, uint8_t* payload, size_t payload_len);
   int handleRequest(ClientInfo *sender, uint32_t sender_timestamp, uint8_t req_type, uint8_t *payload, size_t payload_len);
-  mesh::Packet* createSelfAdvert();
+  mesh::Packet* createSelfAdvert(bool flood = false);
 
   File openAppend(const char* fname);
   bool isLooped(const mesh::Packet* packet, const uint8_t max_counters[]);
@@ -191,6 +200,9 @@ protected:
 #ifdef NEIGHBOUR_MAPS
   uint8_t getMaxDetours() const override { return _prefs.maps_off ? 0 : 2; }
   bool findDetour(mesh::Packet* packet) override;
+#endif
+#ifdef V2_NATIVE
+  int getMargin(const mesh::Packet* packet) const override { return (int)(packet->getSNR() + 2.5f*(_prefs.sf - 4)); }
 #endif
 #ifdef RELAY_NEWER_VERSIONS
   bool isRelayingNewerVersions() const override { return !_prefs.disable_fwd; }
