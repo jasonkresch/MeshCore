@@ -56,17 +56,23 @@ jobs:
           - RAK_4631_repeater_v2_test
           - RAK_4631_companion_radio_ble_v2_test
           - RAK_4631_companion_radio_usb_v2_test
+          - RAK_4631_room_server_v2_test
+          - RAK_4631_sensor_v2_test
           # must still build without any of this
           - RAK_4631_companion_radio_ble
           - Heltec_v3_repeater
+        flags: [""]
+        include:
+          - environment: RAK_4631_repeater_bridge_rs232_serial1      # not for the flasher, only to see that it builds
+            flags: -DADAPTIVE_RELAY -DNEIGHBOUR_MAPS -DRELAY_NEWER_VERSIONS -DCHANNEL_BACKOFF
     steps:
       - uses: actions/checkout@v6
       - uses: ./.github/actions/setup-build-environment
 
       - name: Build
         env:
-          FIRMWARE_VERSION: v1.19.0-v2test2
-          PLATFORMIO_BUILD_FLAGS: -fstack-usage
+          FIRMWARE_VERSION: v1.19.0-v2test3
+          PLATFORMIO_BUILD_FLAGS: -fstack-usage ${{ matrix.flags }}
         run: |
           mkdir -p out
           bash build.sh build-firmware ${{ matrix.environment }}

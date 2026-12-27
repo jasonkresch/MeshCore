@@ -47,6 +47,18 @@ void CommonCLI::loadPrefs(FILESYSTEM* fs) {
   //    fs->remove("/com_prefs");  // remove old
     }
   }
+  updateDefaults(fs);
+}
+
+// Some defaults are better now.  Stored settings do not tell the old default from the owner's choice, so change them once after an
+// update, and from then on leave them as they are.
+void CommonCLI::updateDefaults(FILESYSTEM* fs) {
+#ifdef CHANNEL_BACKOFF
+  if (_prefs->defaults_ver >= 1) return;
+  _prefs->cad_enabled = 1;
+  _prefs->defaults_ver = 1;
+  savePrefs(fs);
+#endif
 }
 
 void CommonCLI::loadPrefsInt(FILESYSTEM* fs, const char* filename) {  // Legacy prefs loader

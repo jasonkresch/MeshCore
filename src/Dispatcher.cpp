@@ -34,7 +34,7 @@ void Dispatcher::begin() {
   n_sent_flood = n_sent_direct = 0;
   n_recv_flood = n_recv_direct = 0;
   n_expired = 0;
-  n_resent_direct = n_sent_quiet = 0;
+  n_resent_direct = 0;
   _err_flags = 0;
   radio_nonrx_start = _ms->getMillis();
   memset(_resend_feedback, 0, sizeof(_resend_feedback));
@@ -88,6 +88,10 @@ uint32_t Dispatcher::getCADFailRetryDelay() const {
   return 200;
 }
 uint32_t Dispatcher::getCADFailMaxDuration() const {
+#ifdef CHANNEL_BACKOFF
+  // Sending on top of whoever is talking helps nobody.  But a threshold for noise can make the channel look busy forever.
+  if (getInterferenceThreshold() == 0) return 30000;
+#endif
   return 4000;   // 4 seconds
 }
 
@@ -139,10 +143,6 @@ void Dispatcher::loop() {
       }
 
       _radio->onSendFinished();
-      if (outbound->_quiet) {
-        setQuiet(false);
-        n_sent_quiet++;
-      }
       logTx(outbound, 2 + outbound->getPathByteLen() + outbound->payload_len);
       if (outbound->isRouteFlood()) {
         n_sent_flood++;
@@ -162,7 +162,6 @@ void Dispatcher::loop() {
       MESH_DEBUG_PRINTLN("%s Dispatcher::loop(): WARNING: outbound packed send timed out!", getLogDateTime());
 
       _radio->onSendFinished();
-      if (outbound->_quiet) setQuiet(false);
       logTxFail(outbound, 2 + outbound->getPathByteLen() + outbound->payload_len);
 
       releasePacket(outbound);  // return to pool
@@ -250,7 +249,6 @@ void Dispatcher::checkRecv() {
       } else {
         if (tryParsePacket(pkt, raw, len)) {
           pkt->_snr = _radio->getLastSNR() * 4.0f;
-          pkt->_copies = 0;
           score = _radio->packetScore(_radio->getLastSNR(), len);
           air_time = _radio->getEstAirtimeFor(len);
           rx_air_time += air_time;
@@ -316,6 +314,9 @@ void Dispatcher::processRecvPacket(Packet* pkt) {
     uint32_t _delay = action & 0xFFFFFF;
 
     pkt->queued_at = _ms->getMillis();
+  #ifdef NEIGHBOUR_MAPS
+    pkt->_priority = priority;
+  #endif
     _mgr->queueOutbound(pkt, priority, futureMillis(_delay));
   }
 }
@@ -400,7 +401,8 @@ void Dispatcher::checkSend() {
         uint32_t pos = pending->getPathHashCount() % 3;
         next_tx_time = futureMillis((pos + 1) * 120);
       } else {
-        next_tx_time = futureMillis(getCADFailRetryDelay());
+        next_tx_time = futureMillis(getChannelBusyDelay(cad_tries));
+        if (cad_tries < 255) cad_tries++;
       }
       return;
     }
@@ -429,10 +431,8 @@ void Dispatcher::checkSend() {
 
       uint32_t max_airtime = _radio->getEstAirtimeFor(len)*3/2;
       outbound_start = _ms->getMillis();
-      if (outbound->_quiet) setQuiet(true);
       bool success = _radio->startSendRaw(raw, len);
       if (!success) {
-        if (outbound->_quiet) setQuiet(false);
         MESH_DEBUG_PRINTLN("%s Dispatcher::loop(): ERROR: send start failed!", getLogDateTime());
 
         logTxFail(outbound, outbound->getRawLength());
@@ -472,15 +472,17 @@ bool Dispatcher::settleBeforeSend(Packet* pending, uint32_t now) {
     }
     return true;
   }
-  if (getMaxGroupRelayAge() && mayLeaveOutRelays() && isGroupFlood(pending) && pending->getPathHashCount() > 0 && now - pending->queued_at > getMaxGroupRelayAge()) {
-    if (isSendingQuietCopies() && now - pending->queued_at <= 5*getMaxGroupRelayAge()) {
-      pending->_quiet = true;
-      return false;
-    }
+#ifdef NEIGHBOUR_MAPS
+  // Somebody else has relayed it meanwhile, but not everybody around us has heard that.  Others may reach them too, so wait once more.
+  if (pending->_new_copy && !pending->_waited_again && pending->isRouteFlood()) {
+    pending->_waited_again = true;
+    uint32_t wait = getSecondWait(pending);
+    if (wait == 0) return false;
     _mgr->getNextOutbound(now);
-    releasePacket(pending);         // most people have it by now, and newer packets are waiting
+    _mgr->queueOutbound(pending, pending->_priority, now + wait);
     return true;
   }
+#endif
   return false;
 }
 
@@ -491,7 +493,6 @@ Packet* Dispatcher::obtainNewPacket() {
   } else {
     pkt->payload_len = pkt->path_len = 0;
     pkt->_snr = 0;
-    pkt->_copies = 0;
   }
   return pkt;
 }

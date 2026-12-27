@@ -337,6 +337,9 @@ bool MyMesh::allowPacketForward(const mesh::Packet *packet) {
 }
 
 mesh::DispatcherAction MyMesh::onRecvPacket(mesh::Packet* pkt) {
+#ifdef TELL_HOME_REPEATER
+  census.onRecv(pkt, (int)(pkt->getSNR() + 2.5f*(_prefs.sf - 4)), _ms->getMillis() / 1000);
+#endif
   if (pkt->getRouteType() == ROUTE_TYPE_TRANSPORT_FLOOD) {
     recv_pkt_region = region_map.findMatch(pkt, REGION_DENY_FLOOD);
   } else if (pkt->getRouteType() == ROUTE_TYPE_FLOOD) {
@@ -1034,6 +1037,13 @@ bool MyMesh::saveFilter(ClientInfo* client) {
 
 void MyMesh::loop() {
   mesh::Mesh::loop();
+
+#ifdef TELL_HOME_REPEATER
+  uint8_t notice[RepeaterCensus::NOTICE_SIZE];
+  int notice_len = census.poll(*getRNG(), notice, _ms->getMillis() / 1000);
+  mesh::Packet* notice_pkt = notice_len ? createControlData(notice, notice_len) : NULL;
+  if (notice_pkt) sendZeroHop(notice_pkt);
+#endif
 
   if (millisHasNowPassed(next_push) && acl.getNumClients() > 0) {
     // check for ACK timeouts

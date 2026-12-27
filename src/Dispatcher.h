@@ -222,13 +222,13 @@ class Dispatcher {
   // kept in the width of millis(), so that it survives the wrap of the clock.
   uint32_t cad_busy_start;
   Packet* cad_busy_pkt;
+  uint8_t cad_tries;
   unsigned long radio_nonrx_start;
   unsigned long next_floor_calib_time, next_agc_reset_time;
   bool  prev_isrecv_mode;
   uint32_t n_sent_flood, n_sent_direct;
   uint32_t n_recv_flood, n_recv_direct;
   uint32_t n_expired;
-  uint32_t n_sent_quiet;
   uint32_t n_resent_direct;  // subset of n_sent_direct that were resend TXs (sending_attempts>0)
   unsigned long tx_budget_ms;
   float tx_budget_carry;
@@ -250,7 +250,7 @@ class Dispatcher {
   void processRecvPacket(Packet* pkt);
   void updateTxBudget();
   void expireAgedOutbound();
-  void clearCadBusy() { cad_busy_start = 0; cad_busy_pkt = NULL; }
+  void clearCadBusy() { cad_busy_start = 0; cad_busy_pkt = NULL; cad_tries = 0; }
   void addChannelLoad(uint32_t air_time);
 
 protected:
@@ -304,6 +304,10 @@ protected:
   virtual float getAirtimeBudgetFactor() const;
   virtual int calcRxDelay(float score, uint32_t air_time) const;
   virtual uint32_t getCADFailRetryDelay() const;
+  /**
+   * \param  tries  how often the channel was busy already for this packet
+   */
+  virtual uint32_t getChannelBusyDelay(uint8_t tries) { return getCADFailRetryDelay(); }
   virtual uint32_t getCADFailMaxDuration() const;
   virtual int getInterferenceThreshold() const { return 0; }    // disabled by default
   virtual bool getCADEnabled() const { return false; }    // hardware CAD disabled by default
@@ -331,17 +335,10 @@ protected:
   virtual bool findDetour(Packet* packet) { return false; }
 
   /**
-   * \returns  milliseconds after which a relay of a group message is not worth sending any more (0 = always send)
+   * \brief  A relay is due, but another copy of it has been heard while it waited.
+   * \returns  how long to wait once more (millis), or 0 to send it now
    */
-  virtual uint32_t getMaxGroupRelayAge() const { return 0; }
-
-  /**
-   * \returns  true to send a relay that is not needed (any more) with little power, instead of not at all.  Somebody in a house below
-   *           this repeater may hear no other one, and has no way to say so.  From afar, such a copy is hardly noticed.
-   */
-  virtual bool isSendingQuietCopies() const { return false; }
-  virtual bool mayLeaveOutRelays() const { return true; }     // false if somebody depends on them, and is too far away for that
-  virtual void setQuiet(bool quiet) { }     // little transmit power, or back to normal
+  virtual uint32_t getSecondWait(const Packet* relay) { return 0; }
   bool settleBeforeSend(Packet* pending, uint32_t now);
 
   // Per-next-hop echo feedback (see RESEND_FEEDBACK_*). noteResendTransmitted() is called when a
@@ -383,7 +380,6 @@ public:
   float getChannelLoad() const;   // share of about the last minute filled by packets heard, 0..1
   uint32_t getNumSentFlood() const { return n_sent_flood; }
   uint32_t getNumSentDirect() const { return n_sent_direct; }
-  uint32_t getNumSentQuiet() const { return n_sent_quiet; }    // subset of flood
   uint32_t getNumRecvFlood() const { return n_recv_flood; }
   uint32_t getNumRecvDirect() const { return n_recv_direct; }
   uint32_t getNumExpired() const { return n_expired; }
@@ -392,7 +388,7 @@ public:
   // forwards are flagged no_retry (Mesh.cpp) and count as first sends.
   uint32_t getNumResentDirect() const { return n_resent_direct; }
   void resetStats() {
-    n_sent_flood = n_sent_direct = n_recv_flood = n_recv_direct = n_resent_direct = n_sent_quiet = 0;
+    n_sent_flood = n_sent_direct = n_recv_flood = n_recv_direct = n_resent_direct = 0;
     n_expired = 0;
     _err_flags = 0;
   }

@@ -1,51 +1,56 @@
 #include <helpers/Dependents.h>
 #include <helpers/AdvertDataHelpers.h>
+#include <helpers/NeighbourMaps.h>
 #include <helpers/RoutingPolicy.h>
 
-// The person who made a flood packet, as far as it tells: an advert has the public key, and messages between two people a hash of it
+// The person who made a flood packet, as far as it tells: an advert has the public key, and messages between two people a hash of it.
+// Returns false if it comes from a repeater, or from firmware that can tell its home repeater itself.
 static bool originatorOf(const mesh::Packet* p, uint8_t id[2]) {
-  if (mesh::isV2Carrier(p, mcv2::MESSAGE) || mesh::isV2Carrier(p, mcv2::ROUTE)) {
-    if (p->payload_len < 6) return false;
-    memcpy(id, &p->payload[4], 2);
-    return true;
-  }
+  if (p->getPayloadVer() > PAYLOAD_VER_1 || (p->getPayloadType() == PAYLOAD_TYPE_GRP_DATA && p->payload_len > 1 && p->payload[0] == mcv2::CARRIER_MARKER
+    && p->payload[1] >> 6 == mcv2::VERSION_BITS >> 6)) return false;
   switch (p->getPayloadType()) {
-    case PAYLOAD_TYPE_ADVERT:
-      if (p->payload_len <= PUB_KEY_SIZE + 4 + SIGNATURE_SIZE) return false;
+    case PAYLOAD_TYPE_ADVERT: {
+      const int head = PUB_KEY_SIZE + 4 + SIGNATURE_SIZE;
+      if (p->payload_len <= head) return false;
       memcpy(id, p->payload, 2);
-      return (p->payload[PUB_KEY_SIZE + 4 + SIGNATURE_SIZE] & 0x0F) == ADV_TYPE_CHAT;      // not a repeater
+      AdvertDataParser parser(&p->payload[head], p->payload_len - head);
+      return parser.isValid() && parser.getType() != ADV_TYPE_REPEATER && (parser.getFeat1() & ADV_CAP_VERSION_MASK) == 0;
+    }
     case PAYLOAD_TYPE_TXT_MSG: case PAYLOAD_TYPE_REQ: case PAYLOAD_TYPE_RESPONSE: case PAYLOAD_TYPE_PATH:
       if (p->payload_len < 2) return false;
       id[0] = p->payload[1];
       id[1] = 0;
       return true;
-    default:
-      return false;           // group messages do not say
+    default:      // group messages do not say, but it is somebody
+      id[0] = id[1] = 0;
+      return true;
   }
 }
 
-Dependents::Person* Dependents::find(const uint8_t* id, bool notified) {
-  Person* oldest = &_people[0];
-  for (Person& p : _people) {
-    if (p.at && p.notified == notified && memcmp(p.id, id, 2) == 0) return &p;
-    if (p.at < oldest->at) oldest = &p;
+bool Dependents::isRollCall(const mesh::Packet* packet) {
+  uint8_t id[2];
+  if (!originatorOf(packet, id)) return false;
+  return packet->getPayloadType() == PAYLOAD_TYPE_ADVERT || (packet->calculatePacketHash()[0] & 3) == 0;     // else one in four
+}
+
+void Dependents::note(const uint8_t* id, bool notified, uint32_t now) {
+  Person* p = &_people[0];
+  for (Person& q : _people) {
+    if (q.at && q.notified == notified && memcmp(q.id, id, 2) == 0) { p = &q; break; }
+    if (q.at < p->at) p = &q;
   }
-  *oldest = Person();
-  memcpy(oldest->id, id, 2);
-  oldest->notified = notified;
-  return oldest;
+  memcpy(p->id, id, 2);
+  p->notified = notified;
+  p->at = now + 1;
 }
 
 void Dependents::onNotice(const uint8_t* payload, size_t len, const mesh::Identity& self, uint32_t now) {
   // type, sender (2), margin, length of our ID, our ID (1 to 3)
-  if (len < 6 || payload[0] != CTL_TYPE_ONLY_HEARS_YOU || payload[4] < 1 || payload[4] > 3 || len < 5u + payload[4]) return;
-  if (memcmp(&payload[5], self.pub_key, payload[4]) != 0) return;       // for another repeater
-  Person* p = find(&payload[1], true);
-  p->margin = (int8_t)payload[3];
-  p->at = now + 1;
+  if (len < 6 || payload[0] != CTL_TYPE_HOME_REPEATER || payload[4] < 1 || payload[4] > 3 || len < 5u + payload[4]) return;
+  if (memcmp(&payload[5], self.pub_key, payload[4]) == 0) note(&payload[1], true, now);      // else for another repeater
 }
 
-void Dependents::onFloodRecv(const mesh::Packet* packet, const mesh::Identity& self, int margin, uint32_t now) {
+void Dependents::onFloodRecv(const mesh::Packet* packet, const mesh::Identity& self, uint32_t now) {
   int count = packet->getPathHashCount();
   if (count > 1) return;
   settle(now);
@@ -54,11 +59,11 @@ void Dependents::onFloodRecv(const mesh::Packet* packet, const mesh::Identity& s
   memcpy(hash, packet->calculatePacketHash(), sizeof(hash));
   if (count == 1) {           // from another repeater, that heard the originator itself
     if (self.isHashMatch(packet->path, packet->getPathHashSize())) return;
-    for (Pending& w : _pending) if (w.at && memcmp(w.hash, hash, 4) == 0) w.others = true;
+    for (Pending& w : _pending) if (w.at && memcmp(w.hash, hash, 4) == 0 && w.others < 255) w.others++;
     return;
   }
   uint8_t id[2];
-  if (!originatorOf(packet, id)) return;
+  if (!isRollCall(packet) || !originatorOf(packet, id)) return;
   Pending* free = &_pending[0];
   for (Pending& w : _pending) {
     if (w.at && memcmp(w.hash, hash, 4) == 0) return;
@@ -66,86 +71,101 @@ void Dependents::onFloodRecv(const mesh::Packet* packet, const mesh::Identity& s
   }
   memcpy(free->hash, hash, 4);
   memcpy(free->id, id, 2);
-  free->margin = margin > 127 ? 127 : margin;
-  free->others = false;
+  free->others = 0;
   free->at = now + 1;
 }
 
 void Dependents::settle(uint32_t now) {
   for (Pending& w : _pending) {
     if (w.at == 0 || now + 1 - w.at < WAIT_SECS) continue;
-    Person* p = find(w.id, false);
-    if (p->heard >= 8) { p->heard /= 2; p->alone /= 2; }          // so that recent ones count more
-    p->margin = p->heard == 0 || w.margin < p->margin ? w.margin : p->margin + (w.margin - p->margin) / 4;
-    p->heard++;
-    if (!w.others) p->alone++;
-    p->at = now + 1;
+    if (w.others < FEW) note(w.id, false, now);      // with us, no more than FEW
     w.at = 0;
   }
 }
 
-bool Dependents::counts(const Person& p, uint32_t now) const {
-  if (p.at == 0) return false;
-  if (p.notified) return now + 1 - p.at < NOTICE_VALID_SECS;
-  return p.heard >= 2 && 2*p.alone > p.heard && now + 1 - p.at < LEARNED_VALID_SECS;
-}
-
-int Dependents::getSpareDecibels(uint32_t now) const {
-  int spare = NOBODY;
-  for (const Person& p : _people) {
-    if (!counts(p, now)) continue;
-    int s = p.margin > RESERVE ? p.margin - RESERVE : 0;
-    if (s < spare) spare = s;
-  }
-  return spare;
-}
-
 int Dependents::count(uint32_t now) const {
   int n = 0;
-  for (const Person& p : _people) n += counts(p, now);
+  for (const Person& p : _people) n += p.at && now + 1 - p.at < (p.notified ? NOTICE_VALID_SECS : LEARNED_VALID_SECS);
   return n;
 }
 
-void RepeaterCensus::onFloodRecv(const mesh::Packet* packet, int margin) {
-  int count = packet->getPathHashCount(), size = packet->getPathHashSize();
-  if (count == 0 || size > 3) return;
-  const uint8_t* last = &packet->path[(count - 1)*size];
-  Heard* h = NULL;
-  Heard* least = &_heard[0];
+void RepeaterCensus::onRecv(const mesh::Packet* packet, int margin, uint32_t now) {
+  const uint8_t* id;
+  int size;
+  bool is_map = packet->isRouteDirect() && packet->getPayloadType() == PAYLOAD_TYPE_CONTROL && packet->payload_len > NeighbourMaps::HEAD_SIZE
+    && packet->payload[0] == CTL_TYPE_NEIGHBOUR_MAP;
+  if (is_map) {
+    id = &packet->payload[2];
+    size = 2;
+  } else {
+    int count = packet->getPathHashCount();
+    size = packet->getPathHashSize();
+    if (!packet->isRouteFlood() || count == 0 || size > 3) return;
+    id = &packet->path[(count - 1)*size];
+  }
+
+  Heard *h = NULL, *oldest = &_heard[0];
   for (Heard& e : _heard) {
     int common = e.id_len < size ? e.id_len : size;
-    if (e.count && memcmp(e.id, last, common) == 0) { h = &e; break; }
-    if (e.count < least->count) least = &e;
+    if (common && memcmp(e.id, id, common) == 0) { h = &e; break; }
+    if (e.at < oldest->at) oldest = &e;
   }
-  if (!h) {
-    h = least;
-    h->id_len = 0;
-    h->count = 0;
+  if (!h || !isValid(*h, now)) {
+    if (!h) h = oldest;
+    *h = Heard();
     h->margin_x16 = margin*16;
   }
-  if (size > h->id_len) { memcpy(h->id, last, size); h->id_len = size; }      // packets differ in the size of IDs
-  if (h->count < 0xFFFF) h->count++;
+  if (size > h->id_len) { memcpy(h->id, id, size); h->id_len = size; }      // packets differ in the size of IDs
   h->margin_x16 += (margin*16 - h->margin_x16) / 8;
+  if (h->times < 0xFFFF) h->times++;
+  h->at = now + 1;
+  if (is_map) h->map_at = now + 1;
 }
 
-int RepeaterCensus::createNotice(const mesh::Identity& self, uint8_t* dest) {
-  const Heard* most = &_heard[0];
-  uint32_t total = 0;
-  for (const Heard& e : _heard) {
-    total += e.count;
-    if (e.count > most->count) most = &e;
+int RepeaterCensus::poll(mesh::RNG& rng, uint8_t* dest, uint32_t now) {
+  if (_next == 0) {
+    rng.random(_random_id, 2);
+    _next = now + 10*60;
   }
-  int len = 0;
-  if (total >= 10 && most->count * 10u >= total * 9u) {       // 9 of 10 relays that we hear are its
-    int margin = most->margin_x16 / 16;
-    dest[len++] = CTL_TYPE_ONLY_HEARS_YOU;
-    dest[len++] = self.pub_key[0];
-    dest[len++] = self.pub_key[1];
-    dest[len++] = (int8_t)(margin > 127 ? 127 : margin < 0 ? 0 : margin);
-    dest[len++] = most->id_len;
-    memcpy(&dest[len], most->id, most->id_len);
-    len += most->id_len;
-  }
-  if (total >= 200) for (Heard& e : _heard) e.count /= 2;     // so that recent ones count more
+  if ((int32_t)(now - _next) < 0 && _next - now <= 14*60*60) return 0;     // more than that: the clock has wrapped around
+  int len = createNotice(_random_id, dest, now);
+  _next = now + (len ? rng.nextInt(10*60*60, 14*60*60) : 10*60);
   return len;
+}
+
+int RepeaterCensus::createNotice(const uint8_t random_id[2], uint8_t* dest, uint32_t now) const {
+  const Heard* best = NULL;
+  int good = 0;
+  uint32_t times = 0;
+  for (const Heard& h : _heard) {
+    if (!isValid(h, now)) continue;
+    times += h.times;
+    good += h.margin_x16 >= GOOD_MARGIN*16;
+    if (!best || h.margin_x16 > best->margin_x16) best = &h;
+  }
+  if (times < 10 || good > Dependents::FEW) return 0;
+  int len = 0, margin = best->margin_x16 / 16;
+  dest[len++] = CTL_TYPE_HOME_REPEATER;
+  dest[len++] = random_id[0];
+  dest[len++] = random_id[1];
+  dest[len++] = (int8_t)(margin > 127 ? 127 : margin < -127 ? -127 : margin);
+  dest[len++] = best->id_len;
+  memcpy(&dest[len], best->id, best->id_len);
+  return len + best->id_len;
+}
+
+int RepeaterCensus::count(uint32_t now) const {
+  int n = 0;
+  for (const Heard& h : _heard) n += isValid(h, now);
+  return n;
+}
+
+bool RepeaterCensus::areMostRepeatersNew(uint32_t now) const {
+  int n = 0, with_map = 0;
+  for (const Heard& h : _heard) {
+    if (!isValid(h, now)) continue;
+    n++;
+    with_map += h.map_at && now + 1 - h.map_at < NeighbourMaps::GONE_SECS;
+  }
+  return n > 0 && 2*with_map >= n;
 }

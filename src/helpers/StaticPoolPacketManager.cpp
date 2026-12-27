@@ -108,7 +108,10 @@ void StaticPoolPacketManager::free(mesh::Packet* packet) {
   packet->final_hop_ack_resend = false;
   packet->_detours = 0;
   packet->_wants_detour = false;
-  packet->_quiet = false;
+#ifdef NEIGHBOUR_MAPS
+  packet->_num_senders = 0;
+  packet->_from_known = packet->_new_copy = packet->_waited_again = false;
+#endif
   if (!unused.add(packet, 0, 0)) {
     MESH_DEBUG_PRINTLN("free: unused queue full, possible double-free detected");
   }

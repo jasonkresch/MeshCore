@@ -30,6 +30,11 @@ uint8_t Mesh::getExtraAckTransmitCount() const {
 uint32_t Mesh::getCADFailRetryDelay() const {
   return _rng->nextInt(1, 4)*120;
 }
+#ifdef CHANNEL_BACKOFF
+uint32_t Mesh::getChannelBusyDelay(uint8_t tries) {
+  return _rng->nextInt(20, 270 << (tries < 2 ? tries : 2));     // up to a quarter, half, and then a whole second
+}
+#endif
 
 int Mesh::searchPeersByHash(const uint8_t* hash) {
   return 0;  // not found
@@ -51,7 +56,9 @@ DispatcherAction Mesh::relayNewerVersion(Packet* pkt) {
   // Uses only the route, which keeps the same layout in every version.  Repeats are recognised by the last 8 bytes, see
   // Packet::getIdBytes(): a node that does know the version may have updated what comes before them.
   if (pkt->isRouteFlood()) {
-    if (filterRecvFloodPacket(pkt) || _tables->wasSeen(pkt)) return ACTION_RELEASE;
+    if (filterRecvFloodPacket(pkt)) return ACTION_RELEASE;
+    cancelRedundantRelay(pkt);
+    if (_tables->wasSeen(pkt)) return ACTION_RELEASE;
     _tables->markSeen(pkt);
     return routeRecvPacket(pkt);
   }
@@ -484,29 +491,28 @@ direct_path_done:
   return action;
 }
 
-// Counts copies of a flood that we are still waiting to relay.  After a few, everybody in our range has probably heard it
-// from someone else.  Works before the duplicate check, which would discard these copies.
+// Another copy of a flood that we are still waiting to relay.  Perhaps everybody around has now heard it from someone else.
+// Works before the duplicate check, which would discard this copy.
 void Mesh::cancelRedundantRelay(const Packet* pkt) {
-  uint8_t limit = getRelayCancelCopies();
-  if (limit == 0 || !mayLeaveOutRelays()) return;
-
+#ifdef NEIGHBOUR_MAPS
+  uint16_t len, q_len;
+  const uint8_t* id = pkt->getIdBytes(len);
   for (int i = 0; i < _mgr->getOutboundTotal(); i++) {
     Packet* q = _mgr->getOutboundByIdx(i);
     if (!q->isRouteFlood() || q->getPathHashCount() == 0) continue;   // direct, or sent by this node
-    if (q->getPayloadType() != pkt->getPayloadType() || q->payload_len != pkt->payload_len
-      || memcmp(q->payload, pkt->payload, pkt->payload_len) != 0) continue;
+    const uint8_t* q_id = q->getIdBytes(q_len);
+    if (q->getPayloadType() != pkt->getPayloadType() || q->getPayloadVer() != pkt->getPayloadVer() || q_len != len || memcmp(q_id, id, len) != 0) continue;
 
-    if (++q->_copies >= limit && !q->_quiet) {
+    noteSenders(q, pkt);
+    q->_new_copy = true;
+    if (!isRelayNeeded(q)) {
       _mgr->removeOutboundByIdx(i);
-      if (isSendingQuietCopies()) {
-        q->_quiet = true;
-        sendPacket(q, 20, getRetransmitDelay(q));     // everything else goes first
-      } else {
-        releasePacket(q);
-      }
+      onRelayLeftOut(q);
+      releasePacket(q);
     }
     return;
   }
+#endif
 }
 
 void Mesh::removeSelfFromPath(Packet* pkt) {
@@ -557,16 +563,20 @@ DispatcherAction Mesh::routeRecvPacket(Packet* packet) {
     && n < 63 && (n + 1)*packet->getPathHashSize() <= MAX_PATH_SIZE   // count field is 6 bits: 64 would spill into hash size
     && allowPacketForward(packet)) {
     // append this node's hash to 'path'
+  #ifdef NEIGHBOUR_MAPS
+    noteSenders(packet, packet);
+  #endif
     self_id.copyHashTo(&packet->path[n * packet->getPathHashSize()], packet->getPathHashSize());
     packet->setPathHashCount(n + 1);
 
     if (isThinningGroupFloods()) {
+    #ifdef NEIGHBOUR_MAPS
       // n == 0: we heard the sender itself, and may be the only repeater that did, so never thin those out
-      if (n > 0 && isGroupFlood(packet) && mayLeaveOutRelays() && _rng->nextInt(0, 1000) < groupRelayDropPerMille(getChannelLoad())) {
-        if (!isSendingQuietCopies()) return ACTION_RELEASE;
-        packet->_quiet = true;
-        return ACTION_RETRANSMIT_DELAYED(20, getRetransmitDelay(packet));
+      if (n > 0 && isGroupFlood(packet) && _rng->nextInt(0, 1000) < groupRelayDropPerMille(getChannelLoad()) && !isRelayNeeded(packet)) {
+        onRelayLeftOut(packet);
+        return ACTION_RELEASE;
       }
+    #endif
       return ACTION_RETRANSMIT_DELAYED(isUrgentFlood(packet) ? 1 : 10 + n, getRetransmitDelay(packet));
     }
 

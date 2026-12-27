@@ -85,10 +85,10 @@ class Node:
 class World:
     def __init__(self):
         self.now, self.nodes, self.links, self.air = 0, [], {}, []
-        self.houses = {}        # repeater: those close enough to hear its quiet copies
+        self.signal = {}        # (sender, receiver): dB, else 10
+        self.on_air = None      # called for every frame
         self.drop = lambda sender, receiver, frame: False
         self.used_time = 0
-        self.quiet = []         # for each frame in 'air', whether it was sent with little power
 
     def time(self):
         return START + self.now // 1000
@@ -119,11 +119,10 @@ class World:
                 elif length and self.now >= n.sending_until:
                     frame, n.sending_until = buf.raw[:length], None
                     self.air.append((self.now, n.name, frame))
-                    quiet = n.fw.can_v2 and n.fw.node_is_quiet(n.h)
-                    self.quiet.append(bool(quiet))
-                    for other in self.houses.get(n, ()) if quiet else self.links.get(n, ()):
+                    for other in self.links.get(n, ()):
                         if not self.drop(n, other, frame):
-                            other.fw.node_receive(other.h, frame, len(frame))
+                            self.inject(other, frame, self.signal.get((n, other), 10))
+                    if self.on_air: self.on_air(n, frame)
                     n.fw.node_sent(n.h)
                 while n.fw.node_event(n.h, buf):
                     n.log.append(buf.value.decode())
@@ -131,6 +130,16 @@ class World:
 
     def settle(self):
         self.run(20000)
+
+    def inject(self, node, frame, signal=10):
+        node.fw.node_receive(node.h, frame, len(frame), C.c_float(signal))
+
+    def get_acquainted(self, repeaters):
+        for n in repeaters:
+            n.fw.node_repeater_advert(n.h, n.name.encode()); self.run(3000)
+        for _ in range(2):          # the second maps say how well each hears the others
+            for n in repeaters:
+                if n.fw.can_v2: n.fw.node_send_map(n.h); self.run(3000)
 
 
 def body(frame):
@@ -252,7 +261,7 @@ def main():
     a.send(b, "late", 1, stamp)
     w.settle()
     for f in held:
-        b.fw.node_receive(b.h, f, len(f))
+        w.inject(b, f)
     w.settle()
     check([t for _, _, t in b.texts()] == ["late"], "shown only once")
 
@@ -265,7 +274,7 @@ def main():
     b.fw.node_lazy_save(b.h)
     a.restart(); b.restart(); r.restart()
     for f in recorded:
-        b.fw.node_receive(b.h, f, len(f)); w.run(40)
+        w.inject(b, f); w.run(40)
     w.settle()
     check(b.texts() == [], "recordings from before a restart are not shown again")
     a.send(b, "after restart"); w.settle()
@@ -361,7 +370,7 @@ def main():
     for bit in range(8 * (head + 2), 8 * len(frame)):
         f = bytearray(frame)
         f[bit // 8] ^= 1 << bit % 8
-        b.fw.node_receive(b.h, bytes(f), len(f)); w.run(20)
+        w.inject(b, bytes(f)); w.run(20)
     w.settle()
     check([t for _, _, t in b.texts()] == ["second"], "no frame with a changed bit is accepted")
 
@@ -416,11 +425,7 @@ def main():
         w.chain(a, r[0], r[1], r[3], b)
         w.chain(r[0], r[2], r[3])
         w.drop = lambda s, x, f: r[2] in (s, x) and body(f)[0] != 11 and not repeater_advert(f)       # at first only r2's route is found
-        for n in r:
-            n.fw.node_repeater_advert(n.h, n.name.encode()); w.run(3000)
-        for _ in range(2):          # the second maps say how well each hears the others
-            for n in r:
-                if n.fw is new: n.fw.node_send_map(n.h); w.run(3000)
+        w.get_acquainted(r)
         a.advert(); w.settle(); b.advert(); w.settle()
         a.send(b, "first"); w.settle(); b.send(a, "back"); w.settle()
         a.texts(), b.texts()
@@ -445,67 +450,108 @@ def main():
     forged = 0
     for at in range(len(genuine) - len(body(genuine)[3]) + 8, len(genuine)):
         f = bytearray(genuine); f[at] ^= 0x10; f[len(genuine) - len(body(genuine)[3]) + 4] ^= 1       # with another time, so that it is not just old
-        r[0].fw.node_receive(r[0].h, bytes(f), len(f)); w.run(20)
+        w.inject(r[0], bytes(f)); w.run(20)
     r[0].fw.node_format_maps(r[0].h, buf)
     check(buf.value.count(b"map") == before.count(b"map"), "a map with a changed byte is not used", (before, buf.value))
 
-    print("a companion in a house below a repeater that hears many others")
-    for quiet_copies in (True, False):
+    print("a group channel in a town with a hub")
+    # Four repeaters hear each other and alice.  relay0 is on a hill and also reaches relay4 and relay5, who hear nobody else.
+    def town(outer=new, old_ones=()):
         w = World()
-        a, home = Node(w, new, "alice", 1), Node(w, new, "home", 2)
-        r = [Node(w, new, "relay%d" % i, 100 + i, relay=True) for i in range(4)]
-        w.add(a, home, *r)
-        for x in r: w.chain(a, x)
-        for x in r[1:]: w.chain(r[0], x)
-        w.chain(r[0], home)
-        w.houses = {r[0]: [home]}
-        for x in r: x.fw.node_set_relaying(x.h, 2, int(quiet_copies))
-        for n in (a, home): n.fw.node_add_channel(n.h, 0, b"0123456789abcdef")
-        cancelled = 0
-        for i in range(60):
-            w.air.clear(); w.quiet.clear()
-            a.fw.node_send_group(a.h, b"alice", b"text %d" % i); w.run(9000)
-            cancelled += not any(s == "relay0" and not q for (_, s, _), q in zip(w.air, w.quiet))
-        got = len(set(home.take("group")))
-        print("        relay0 cancelled %d of 60 at full power" % cancelled)
-        if quiet_copies:
-            check(got == 60 and cancelled > 5, "with quiet copies, it hears everything", (got, cancelled))
-        else:
-            check(got == 60 - cancelled, "without them, it misses what was cancelled", (got, cancelled))
+        a = Node(w, new, "alice", 1)
+        r = [Node(w, outer if i > 3 else old if i in old_ones else new, "relay%d" % i, 100 + i, relay=True) for i in range(6)]
+        w.add(a, *r)
+        for i in range(4):
+            w.chain(a, r[i])
+            for j in range(i): w.chain(r[i], r[j])
+        w.chain(r[0], r[4]); w.chain(r[0], r[5])
+        for n in r:
+            if n.fw is new: n.fw.node_set_relaying(n.h, 1, 1)
+        return w, a, r
 
-    print("somebody far away who hears only one repeater, which hears many others")
+    def talk(w, a, *listeners, count=60, before=lambda: None):
+        """Sends group messages.  Returns how many each listener got, and for each message, who relayed it in which order."""
+        for n in listeners: n.take("group")
+        order = []
+        for i in range(count):
+            w.air.clear(); before()
+            a.fw.node_send_group(a.h, b"alice", b"%f" % random.random()); w.run(12000)
+            order.append([s for _, s, f in w.air if body(f)[0] == 5 and s != a.name])
+        return [len(set(n.take("group"))) for n in listeners], order
+
+    def with_people(w, *at, fw=new):
+        people = [Node(w, fw, "person%d" % i, 50 + i) for i in range(len(at))]
+        w.add(*people)
+        for p, r in zip(people, at): w.chain(p, r)
+        for n in w.nodes:
+            if not n.relay: n.fw.node_add_channel(n.h, 0, b"0123456789abcdef")
+        return people
+
+    w, a, r = town()
+    p = with_people(w, r[4], r[5])
+    got, order = talk(w, a, *p)
+    check(got == [60, 60] and all(len(o) == 6 for o in order), "before there are maps, everybody relays", (got, order[0]))
+    w.get_acquainted(r)
+    got, order = talk(w, a, *p)
+    check(got == [60, 60], "with maps, the outer ones still hear everything", got)
+    check(all(o[0] == "relay0" for o in order), "the one on the hill goes first", [o[0] for o in order])
+    used = sum(map(len, order)) / 60
+    check(used < 5 and sum(n.fw.node_left_out(n.h) for n in r) > 60, "needless relays are left out", used)
+    p[0].fw.node_set_time(p[0].h, w.time())
+    check(p[0].fw.node_send_notice(p[0].h) == 1, "a person who hears one repeater tells it"); w.settle()
+    check([n.fw.node_dependents(n.h) for n in r] == [0, 0, 0, 0, 1, 0], "and only that one takes note", [n.fw.node_dependents(n.h) for n in r])
+    check(p[0].fw.node_most_new(p[0].h) == 1, "the person sees that the repeater is new")
+
+    print("somebody who hears one repeater in the middle of the town")
     for fw in (new, old):
-        for snr, close in ((0, False), (30, True)):
-            w = World()
-            a, far = Node(w, new, "alice", 1), Node(w, fw, "far", 2)
-            r = [Node(w, new, "relay%d" % i, 100 + i, relay=True) for i in range(4)]
-            w.add(a, far, *r)
-            for x in r: w.chain(a, x)
-            for x in r[1:]: w.chain(r[0], x)
-            w.chain(r[0], far)
-            if close: w.houses = {r[0]: [far]}
-            for x in r:
-                x.fw.node_set_relaying(x.h, 2, 1); x.fw.node_set_automatic(x.h, 1)
-            for n in w.nodes:
-                if n.fw is new: n.fw.node_receive_snr(n.h, C.c_float(snr))
-            for n in (a, far): n.fw.node_add_channel(n.h, 0, b"0123456789abcdef")
-            if fw is new:
-                for i in range(20):
-                    a.fw.node_send_group(a.h, b"alice", b"early %d" % i); w.run(9000)
-                check(a.fw.node_send_notice(a.h) == 0 and far.fw.node_send_notice(far.h) == 1, "only it reports that it depends on one")
-                w.settle()
-            else:
-                for _ in range(4):
-                    far.advert(); w.run(70000); a.advert(); w.run(70000)      # an older companion cannot tell, but is noticed
-            check([x.fw.node_dependents(x.h) for x in r] == [1, 0, 0, 0], "that repeater knows, and no other thinks so", [x.fw.node_dependents(x.h) for x in r])
-            far.take("group"); quiet = full = 0
-            for i in range(60):
-                w.air.clear(); w.quiet.clear()
-                a.fw.node_send_group(a.h, b"alice", b"text %d" % i); w.run(9000)
-                sent = [q for (_, s, _), q in zip(w.air, w.quiet) if s == "relay0"]
-                full += sent == [False]; quiet += sent == [True]
-            got = len(set(far.take("group")))
-            check(got == 60 and (quiet > 5 if close else full == 60), "%s, %s: hears everything, %s" % (fw.name, "close" if close else "far", "partly from quiet copies" if close else "at full power"), (got, full, quiet))
+        w, a, r = town()
+        p = with_people(w, r[2], fw=fw)
+        w.get_acquainted(r)
+        got, order = talk(w, a, *p)
+        check(got[0] < 60, "%s: misses some while nobody knows" % fw.name, got)
+        if fw is new:
+            check(p[0].fw.node_send_notice(p[0].h) == 1 and a.fw.node_send_notice(a.h) == 0, "tells its home repeater. Alice, who hears four, does not"); w.settle()
+        else:
+            p[0].advert(); w.run(70000); a.advert(); w.run(70000); a.advert(); w.run(70000)
+        check([n.fw.node_dependents(n.h) for n in r] == [0, 0, 1, 0, 0, 0], "only that one takes care", [n.fw.node_dependents(n.h) for n in r])
+        got, order = talk(w, a, *p)
+        check(got == [60], "and from then on, nothing is missed", got)
+
+    print("repeaters of the last release at the edge, which send no maps")
+    w, a, r = town(outer=old)
+    p = with_people(w, r[4], r[5])
+    w.get_acquainted(r)
+    got, order = talk(w, a, *p)
+    check(got == [60, 60] and all("relay0" in o for o in order), "are not forgotten", got)
+
+    print("one that nobody has ever heard an advert of")
+    w, a, r = town(outer=old)
+    p = with_people(w, r[4], r[5])
+    w.get_acquainted(r[:4])
+    r[0].fw.node_set_relaying(r[0].h, 0, 1)        # as during the first 15 hours after a start
+    talk(w, a, *p, count=5)
+    r[0].fw.node_set_relaying(r[0].h, 1, 1)
+    got, order = talk(w, a, *p)
+    check(got == [60, 60] and all("relay0" in o for o in order), "is noticed by its relays", got)
+
+    print("somebody forges copies, to silence the repeater on the hill")
+    for signal, harmed in ((30, False), (10, True)):
+        w, a, r = town()
+        p = with_people(w, r[4], r[5])
+        w.get_acquainted(r)
+        everybody = b"".join(n.key[:2] for n in r)
+        w.on_air = lambda s, f: s is a and body(f)[0] == 5 and w.inject(r[0], bytes([f[0], 0x40 | 6]) + everybody[2:] + r[3].key[:2] + body(f)[3], signal)
+        got, order = talk(w, a, *p)
+        w.on_air = None
+        if not harmed: check(got == [60, 60], "in vain, if the signal does not fit", got)
+        else: print("        if the signal fits, too, %s of 60 arrive (known limit: paths are not signed)" % got)
+
+    print("version 1 messages, requests and adverts are floods too")
+    w, a, r = town()
+    w.get_acquainted(r)
+    b = Node(w, old, "bob", 2); w.add(b); w.chain(b, r[4])
+    a.advert(); w.settle(); b.advert(); w.settle()
+    check(deliver(w, b, a, "hello") and a.texts() == [("bob", "v1", "hello")], "a private message from the edge arrives")
 
     print("a group channel whose hash is the marker")
     w = World()

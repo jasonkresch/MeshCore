@@ -88,7 +88,14 @@ struct PostInfo {
   char text[MAX_POST_TEXT_LEN+1];
 };
 
+#ifdef TELL_HOME_REPEATER
+  #include <helpers/Dependents.h>
+#endif
+
 class MyMesh : public mesh::Mesh, public CommonCLICallbacks {
+#ifdef TELL_HOME_REPEATER
+  RepeaterCensus census;
+#endif
   FILESYSTEM* _fs;
   MonotonicMillis uptime;
   unsigned long next_local_advert, next_flood_advert;

@@ -18,10 +18,8 @@
 #define ADVERT_LOC_SHARE      1
 #define ADVERT_LOC_PREFS      2
 
-// When a repeater has heard others relay the same packet, it may leave out its own relay
-#define RELAY_CANCEL_AUTO    0    // with regard to those who depend on it, and else a copy with the least power
-#define RELAY_CANCEL_ON      1    // whoever may miss it
-#define RELAY_CANCEL_QUIET   2    // always a copy with the least power
+// When everybody around has probably received a flood from others, a repeater may leave out its own relay
+#define RELAY_CANCEL_AUTO    0    // unless somebody depends on this repeater
 #define RELAY_CANCEL_OFF     3    // never
 
 #define LOOP_DETECT_OFF       0
@@ -84,6 +82,9 @@ public:
   uint8_t path_hash_mode = 0;   // which path mode to use when sending
   uint8_t loop_detect = 0;
   uint8_t relay_cancel = 0;     // for ADAPTIVE_RELAY, RELAY_CANCEL_*
+  uint8_t maps_off = 0;         // for NEIGHBOUR_MAPS (boolean)
+  uint8_t manual_timing = 0;    // for ADAPTIVE_RELAY (boolean): use txdelay and rxdelay
+  uint8_t defaults_ver = 0;     // see CommonCLI::updateDefaults()
   uint8_t max_resend_attempts; // 0 = disabled, 1-3, default 2 (repeated sending)
   uint8_t cad_enabled = 0;      // hardware Channel Activity Detection before TX (boolean)
   uint8_t extra_sf[4];
@@ -235,6 +236,8 @@ private:
       def("f_max_adv", _parent->flood_max_advert);
       def("loop", _parent->loop_detect);
       def("cancel", _parent->relay_cancel);
+      def("maps_off", _parent->maps_off);
+      def("manual", _parent->manual_timing);
     }
   public:
     RepeatPrefs(NodePrefs* parent) : _parent(parent) { }
@@ -272,6 +275,7 @@ protected:
     def("repeat", repeat);
     def("room", room);
     def("power", power);
+    def("defaults", defaults_ver);
     def("custom", custom);
   }
 
@@ -370,6 +374,7 @@ class CommonCLI {
   mesh::RTCClock* getRTCClock() { return _rtc; }
   void savePrefs();
   void loadPrefsInt(FILESYSTEM* _fs, const char* filename);
+  void updateDefaults(FILESYSTEM* _fs);
 
   void handleRegionCmd(char* command, char* reply);
   void handleGetCmd(uint32_t sender_timestamp, char* command, char* reply);

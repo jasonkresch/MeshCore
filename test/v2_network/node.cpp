@@ -18,12 +18,13 @@ using Bytes = std::vector<uint8_t>;
 
 struct Edges {
   struct : mesh::Radio {
-    std::vector<Bytes> incoming;
+    std::vector<std::pair<Bytes, float>> incoming;      // with the signal in dB
     Bytes sending;
-    bool busy = false, quiet = false;
+    bool busy = false;
     int recvRaw(uint8_t* dest, int) override {
       if (incoming.empty()) return 0;
-      Bytes b = incoming.front();
+      Bytes b = incoming.front().first;
+      snr = incoming.front().second;
       incoming.erase(incoming.begin());
       memcpy(dest, b.data(), b.size());
       return b.size();
@@ -95,7 +96,9 @@ struct Node : Edges, BaseChatMesh {
   void onChannelDataRecv(const mesh::GroupChannel&, mesh::Packet*, uint16_t, const uint8_t* data, size_t len) override { event("data", std::string((const char *)data, len)); }
   uint8_t onContactRequest(const ContactInfo&, uint32_t, const uint8_t*, uint8_t, uint8_t*) override { return 0; }
   void onContactResponse(const ContactInfo&, const uint8_t*, uint8_t) override {}
+#ifndef NEIGHBOUR_MAPS
   uint32_t getRetransmitDelay(const mesh::Packet* p) override { return getRNG()->nextInt(0, 6) * 200; }
+#endif
   uint32_t getDirectRetransmitDelay(const mesh::Packet* p) override { return 200; }
 
   ContactInfo* find(const uint8_t* key) { return lookupContactByPubKey(key, PUB_KEY_SIZE); }
@@ -108,29 +111,36 @@ struct Node : Edges, BaseChatMesh {
   uint32_t uptimeSecs() { return Edges::ms.now / 1000; }
   uint8_t getMaxDetours() const override { return relay ? 2 : 0; }
   bool isThinningGroupFloods() const override { return relay; }
-  int cancel_copies = 0;
-  uint8_t getRelayCancelCopies() const override { return cancel_copies; }
-  bool quiet_copies = true;
-  bool isSendingQuietCopies() const override { return quiet_copies; }
-  void setQuiet(bool quiet) override { Edges::radio.quiet = quiet; }
-  bool automatic = false;
+  bool cancel = false, in_turn = false;
+  int left_out = 0;
   Dependents dependents;
   RepeaterCensus census;
-  bool mayLeaveOutRelays() const override { return !automatic || dependents.getSpareDecibels(Edges::ms.now / 1000) >= 6; }
+  bool mayLeaveOutRelays() { return cancel && dependents.count(uptimeSecs()) == 0; }
+  void noteSenders(mesh::Packet* relay, const mesh::Packet* copy) override { maps.noteSenders(relay, copy, 8); }
+  bool isRelayNeeded(const mesh::Packet* relay) override {
+    return !mayLeaveOutRelays() || !maps.isEverybodyCovered(relay, uptimeSecs()) || (relay->getPathHashCount() == 1 && Dependents::isRollCall(relay));
+  }
+  void onRelayLeftOut(mesh::Packet*) override { left_out++; }
+  uint32_t getSecondWait(const mesh::Packet* relay) override { return mayLeaveOutRelays() ? getRetransmitDelay(relay) : 0; }
+  uint32_t getRetransmitDelay(const mesh::Packet* p) override {
+    int turn = in_turn && p->getPathHashCount() > 0 ? maps.getTurn(self_id, p, uptimeSecs()) : -1;
+    if (turn < 0) return getRNG()->nextInt(0, 6) * 200;
+    uint32_t t = Edges::radio.getEstAirtimeFor(p->getRawLength());
+    return t * turn + getRNG()->nextInt(0, t + 1);
+  }
   mesh::DispatcherAction onRecvPacket(mesh::Packet* p) override {
-    int margin = (int)(p->getSNR() + 10);
-    if (relay && p->isRouteFlood()) dependents.onFloodRecv(p, self_id, margin, uptimeSecs());
-    if (!relay && p->isRouteFlood()) census.onFloodRecv(p, margin);
+    if (relay && p->isRouteFlood()) maps.heardFlood(p, 8, uptimeSecs());
+    if (relay && p->isRouteFlood()) dependents.onFloodRecv(p, self_id, uptimeSecs());
+    if (!relay) census.onRecv(p, (int)(p->getSNR() + 10), uptimeSecs());
     return BaseChatMesh::onRecvPacket(p);
   }
   bool sendNotice() {
     uint8_t data[RepeaterCensus::NOTICE_SIZE];
-    int len = census.createNotice(self_id, data);
+    int len = census.createNotice(&self_id.pub_key[9], data, uptimeSecs());
     mesh::Packet* pkt = len ? createControlData(data, len) : NULL;
     if (pkt) sendZeroHop(pkt);
     return pkt;
   }
-  uint32_t getMaxGroupRelayAge() const override { return relay ? 6000 : 0; }
   bool findDetour(mesh::Packet* packet) override {
     if (!maps.findDetour(self_id, packet, uptimeSecs())) return false;
     detours++;
@@ -186,7 +196,7 @@ API void node_free(Node* n) { delete n; }
 API void node_key(Node* n, uint8_t* dest) { memcpy(dest, n->self_id.pub_key, PUB_KEY_SIZE); }
 API void node_tick(Node* n, int ms) { n->Edges::ms.now += ms; n->loop(); }
 API void node_set_time(Node* n, uint32_t t) { n->Edges::rtc.now = t; }
-API void node_receive(Node* n, const uint8_t* b, int len) { n->Edges::radio.incoming.push_back(Bytes(b, b + len)); }
+API void node_receive(Node* n, const uint8_t* b, int len, float snr) { n->Edges::radio.incoming.push_back({Bytes(b, b + len), snr}); }
 // The frame on the air, or 0
 API int node_sending(Node* n, uint8_t* dest) {
   if (!n->Edges::radio.busy) return 0;
@@ -203,13 +213,11 @@ API void node_repeater_advert(Node* n, const char* name) {
   n->sendZeroHop(n->createAdvert(n->self_id, data, len));
 }
 #ifdef NEIGHBOUR_MAPS
-API void node_set_relaying(Node* n, int cancel_copies, int quiet_copies) { n->cancel_copies = cancel_copies; n->quiet_copies = quiet_copies; }
-API void node_set_automatic(Node* n, int on) { n->automatic = on; }
+API void node_set_relaying(Node* n, int cancel, int in_turn) { n->cancel = cancel; n->in_turn = in_turn; }
+API int node_left_out(Node* n) { return n->left_out; }
 API int node_dependents(Node* n) { return n->dependents.count(n->uptimeSecs()); }
-API int node_spare(Node* n) { return n->dependents.getSpareDecibels(n->uptimeSecs()); }
+API int node_most_new(Node* n) { return n->census.areMostRepeatersNew(n->uptimeSecs()); }
 API int node_send_notice(Node* n) { return n->sendNotice(); }
-API void node_receive_snr(Node* n, float snr) { n->Edges::radio.snr = snr; }
-API int node_is_quiet(Node* n) { return n->Edges::radio.quiet; }
 API void node_send_map(Node* n) { n->sendMap(); }
 API int node_detours(Node* n) { return n->detours; }
 API void node_format_maps(Node* n, char* dest) { n->maps.format(dest, 250, n->uptimeSecs()); }
