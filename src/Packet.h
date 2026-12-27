@@ -36,6 +36,11 @@ namespace mesh {
 #define PAYLOAD_VER_3       0x02   // FUTURE
 #define PAYLOAD_VER_4       0x03   // FUTURE
 #define MAX_FLOOD_SENDERS     12
+#ifdef V2_NATIVE
+  #define NEWEST_KNOWN_VER    PAYLOAD_VER_2
+#else
+  #define NEWEST_KNOWN_VER    PAYLOAD_VER_1
+#endif
 #define NEWER_VER_ID_SIZE      8   // every newer version ends in 8 bytes that never change and identify the packet
 
 /**
@@ -65,6 +70,8 @@ public:
   // runtime-only, for a flood that waits to be relayed: who has sent a copy so far.  See NeighbourMaps
   uint8_t _senders[MAX_FLOOD_SENDERS][2];
   uint8_t _num_senders;
+  uint8_t _maybe_senders[MAX_FLOOD_SENDERS];      // IDs of 1 byte, which may fit several repeaters
+  uint8_t _num_maybe_senders;
   uint8_t _from[2];          // who sent the first copy
   bool _from_known;
   bool _new_copy;            // another copy has arrived during the wait

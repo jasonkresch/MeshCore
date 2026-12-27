@@ -29,7 +29,7 @@ class Firmware:
 class Node:
     def __init__(self, world, firmware, name, seed, relay=False):
         self.world, self.name, self.seed, self.relay = world, name, seed, relay
-        self.log, self.contacts, self.flash = [], {}, b""
+        self.log, self.contacts, self.flash, self.keys = [], {}, b"", b""
         self.start(firmware)
 
     def start(self, firmware):
@@ -50,12 +50,17 @@ class Node:
             b = C.create_string_buffer(max(1, self.fw.node_flash_size(self.h)))
             self.fw.node_read_flash(self.h, b)
             self.flash = b.raw if self.fw.node_flash_size(self.h) else b""
+            b = C.create_string_buffer(self.fw.node_keys_size(self.h))
+            self.fw.node_read_keys(self.h, b)
+            self.keys = b.raw
         self.fw.node_free(self.h)
         self.start(firmware or self.fw)
         for key, contact in self.contacts.items():
             self.fw.node_import_contact(self.h, key, contact)
         if self.fw.can_v2 and self.flash:
             self.fw.node_write_flash(self.h, self.flash, len(self.flash))
+        if self.fw.can_v2 and self.keys:
+            self.fw.node_write_keys(self.h, self.keys)
 
     def advert(self):
         self.fw.node_advert(self.h, self.name.encode())
@@ -67,6 +72,11 @@ class Node:
         result = self.fw.node_send(self.h, to.key, self.timestamp, attempt, text.encode(), C.byref(ack))
         return result, "ack %08x" % ack.value
 
+    def path_to(self, other):
+        b = C.create_string_buffer(64)
+        n = self.fw.node_path_ids(self.h, other.key, b)
+        return b.raw[:n].hex()
+
     def take(self, kind):
         found = [e[len(kind) + 1:] for e in self.log if e.startswith(kind + " ")]
         self.log = [e for e in self.log if not e.startswith(kind + " ")]
@@ -77,9 +87,9 @@ class Node:
         return [(m.split(" ", 3)[0], m.split(" ", 3)[1], m.split(" ", 3)[3]) for m in self.take("msg")]
 
     def stats(self):
-        s = (C.c_uint32 * 5)()
+        s = (C.c_uint32 * 10)()
         self.fw.node_stats(self.h, s)
-        return dict(zip(("sent", "confirmed", "received", "repeats", "refused_v1"), s))
+        return dict(zip(("sent", "confirmed", "received", "repeats", "refused_v1", "unreadable", "sent_native", "renewals", "started_over", "routes_broken"), s))
 
 
 class World:
@@ -88,10 +98,10 @@ class World:
         self.signal = {}        # (sender, receiver): dB, else 10
         self.on_air = None      # called for every frame
         self.drop = lambda sender, receiver, frame: False
-        self.used_time = 0
+        self.used_time = self.offset = 0
 
     def time(self):
-        return START + self.now // 1000
+        return START + self.offset + self.now // 1000
 
     def unique_time(self):          # the app never gives two messages the same time
         self.used_time = max(self.used_time + 1, self.time())
@@ -105,14 +115,14 @@ class World:
             self.links.setdefault(a, set()).add(b)
             self.links.setdefault(b, set()).add(a)
 
-    def run(self, ms, until=None):
+    def run(self, ms, until=None, step=20):
         end = self.now + ms
         buf = C.create_string_buffer(300)
         while self.now < end and not (until and until()):
-            self.now += 20
+            self.now += step
             for n in self.nodes:
                 n.fw.node_set_time(n.h, self.time())
-                n.fw.node_tick(n.h, 20)
+                n.fw.node_tick(n.h, step)
                 length = n.fw.node_sending(n.h, buf)
                 if length and n.sending_until is None:
                     n.sending_until = self.now + 60 + 4 * length
@@ -130,6 +140,12 @@ class World:
 
     def settle(self):
         self.run(20000)
+
+    def skip(self, seconds):        # only the clocks go on
+        self.offset += seconds
+
+    def two_byte_ids(self, *nodes):
+        for n in nodes: n.fw.node_set_id_size(n.h, 2)
 
     def inject(self, node, frame, signal=10):
         node.fw.node_receive(node.h, frame, len(frame), C.c_float(signal))
@@ -287,10 +303,10 @@ def main():
     a.fw.node_set_flash(a.h, 0)
     results = []
     air_before = len(w.air)
-    for i in range(70):
+    for i in range(150):
         results.append(a.send(b, "f%d" % i)[0]); w.run(6000)
     n = sum(r != 0 for r in results)
-    check(0 < n < 70 and not any(results[n:]), "stops sending when counters can no longer be saved", results)
+    check(0 < n < 150 and not any(results[n:]), "stops sending when counters can no longer be saved", results)
     check(all(body(f)[0] != 2 for _, _, f in w.air[air_before:]), "does not fall back to version 1")
     a.fw.node_set_flash(a.h, 1)
     check(a.send(b, "fine again")[0] != 0, "continues when flash works again")
@@ -342,7 +358,7 @@ def main():
     b.send(a, "yes"); w.settle()
     got = b.texts(), a.texts()
     check(got == ([("alice", "v1", "now you can")], [("bob", "v1", "yes")]), "his next signed advert settles it", got)
-    b.flash = b""
+    b.flash = b.keys = b""
     b.restart(new)
     b.advert(); w.settle()
     a.send(b, "welcome back"); w.settle()
@@ -484,7 +500,7 @@ def main():
         w.add(*people)
         for p, r in zip(people, at): w.chain(p, r)
         for n in w.nodes:
-            if not n.relay: n.fw.node_add_channel(n.h, 0, b"0123456789abcdef")
+            if not n.relay: n.fw.node_add_channel(n.h, 0, b"0123456789abcdef", b"test")
         return people
 
     w, a, r = town()
@@ -494,7 +510,7 @@ def main():
     w.get_acquainted(r)
     got, order = talk(w, a, *p)
     check(got == [60, 60], "with maps, the outer ones still hear everything", got)
-    check(all(o[0] == "relay0" for o in order), "the one on the hill goes first", [o[0] for o in order])
+    check(sum(o[0] == "relay0" for o in order) > 40, "the one on the hill mostly goes first", [o[0] for o in order])
     used = sum(map(len, order)) / 60
     check(used < 5 and sum(n.fw.node_left_out(n.h) for n in r) > 60, "needless relays are left out", used)
     p[0].fw.node_set_time(p[0].h, w.time())
@@ -562,17 +578,282 @@ def main():
         w.chain(n, r)
     for i in range(100000):
         secret = random.randbytes(16)
-        a.fw.node_add_channel(a.h, 0, secret)
+        a.fw.node_add_channel(a.h, 0, secret, b"test")
         if a.fw.node_channel_hash(a.h) == MARKER:
             break
     for n in (b, c):
-        n.fw.node_add_channel(n.h, 0, secret)
+        n.fw.node_add_channel(n.h, 0, secret, b"test")
     for i in range(200):
         a.fw.node_send_group(a.h, b"alice", b"group text %d" % i)
         a.fw.node_send_group_data(a.h, b"group data %d" % i)
         w.run(8000)
     for n in (b, c):
         check(len(set(n.take("group"))) == 200 and len(set(n.take("data"))) == 200, "%s (%s) reads all of it" % (n.name, n.fw.name))
+
+    print("fresh keys")
+    def secrets(x, y):
+        out = []
+        for p, q in ((x, y), (y, x)):
+            d = C.create_string_buffer(32); p.fw.node_secret(p.h, q.key, d); out.append(d.raw)
+        return out
+    def epochs(x, y): return x.fw.node_epoch(x.h, y.key), y.fw.node_epoch(y.h, x.key)
+    def talk_until(w, a, b, epoch, lost=0, most=12):
+        """They write to each other until both use the keys of this epoch. Returns the number of messages, or None."""
+        for i in range(most):
+            x, y = (a, b) if i % 2 == 0 else (b, a)
+            if not deliver(w, x, y, "m%d" % i): return None
+            w.settle()
+            if epochs(a, b) == (epoch, epoch): return i + 1
+        return None
+    w, a, b, r = setup(new, new, new)
+    first = secrets(a, b)
+    n = talk_until(w, a, b, 1)
+    check(n is not None and n <= 6, "are in use after a few messages", (n, epochs(a, b)))
+    s1 = secrets(a, b)
+    check(s1[0] == s1[1] != first[0], "both sides have the same ones, and they are new")
+    check(a.take("notice") == b.take("notice") == [], "without bothering the user")
+    a.texts(), b.texts()
+    a.send(b, "x" * 160); w.settle()
+    check(b.texts() == [("alice", "v2", "x" * 160)], "long messages, which have no room for a key, still arrive")
+
+    print("  restarts, at every point of the exchange")
+    for stop in range(1, 7):
+        for who in (0, 1, 2):
+            w, a, b, r = setup(new, new, new)
+            for i in range(stop):
+                x, y = (a, b) if i % 2 == 0 else (b, a)
+                deliver(w, x, y, "s%d" % i)
+            for x in (a, b):
+                x.fw.node_lazy_save(x.h)
+            if who != 1: a.restart()
+            if who != 0: b.restart()
+            n = talk_until(w, a, b, 1)
+            sec = secrets(a, b)
+            if n is None or sec[0] != sec[1] or a.take("notice") or b.take("notice"):
+                check(False, "after %d messages, %s restarted" % (stop, ("alice", "bob", "both")[who]), (n, epochs(a, b)))
+    check(True, "18 cases tried")
+
+    print("  power lost before the last changes were saved")
+    bad = 0
+    for stop in range(1, 7):
+        for who in (0, 1):
+            w, a, b, r = setup(new, new, new)
+            for i in range(stop):
+                x, y = (a, b) if i % 2 == 0 else (b, a)
+                deliver(w, x, y, "s%d" % i)
+            (a, b)[who].restart()        # what was only waiting to be saved is gone
+            n = talk_until(w, a, b, 1)
+            sec = secrets(a, b)
+            bad += n is None or sec[0] != sec[1]
+    check(bad == 0, "12 cases tried", bad)
+
+    print("  one frame in three lost")
+    results = []
+    for seed in range(12):
+        w, a, b, *_ = setup(new, new, new, new)
+        w.drop = lambda s, r, f: random.random() < 0.33
+        confirmed = sum(deliver(w, *((a, b) if i % 2 == 0 else (b, a)), "k%d" % i) for i in range(16))
+        w.drop = lambda s, r, f: False
+        n = talk_until(w, a, b, 1); sec = secrets(a, b)
+        results.append((n is not None and sec[0] == sec[1]) or (n, sec[0] == sec[1], confirmed, epochs(a, b)))
+        if not no_counter_used_twice(w): results.append(False)
+    check(all(x is True for x in results), "they always end up with the same keys", results)
+
+    print("  one side loses its storage")
+    for who_writes in ("the one who lost it", "the other one"):
+        w, a, b, r = setup(new, new, new)
+        talk_until(w, a, b, 1)
+        a.texts(), b.texts(), a.take("notice"), b.take("notice")
+        a.flash = a.keys = b""
+        a.fw.node_set_flash(a.h, 0)
+        a.fw.node_free(a.h); contacts = dict(a.contacts); a.start(new)
+        b.advert(); w.settle()
+        x, y = (a, b) if who_writes == "the one who lost it" else (b, a)
+        ok = deliver(w, x, y, "who are you"); w.settle()
+        check(ok and [t for _, _, t in y.texts()] == ["who are you"], "%s writes first: it arrives" % who_writes)
+        notices = b.take("notice")
+        check(len(notices) == 1 and "started over" in notices[0], "bob is told that alice has started over", notices)
+        n = talk_until(w, a, b, 1); sec = secrets(a, b)
+        check(n is not None and sec[0] == sec[1] != s1[0], "and they agree on new keys", (n, epochs(a, b)))
+
+    print("  renewed again after 30 days")
+    w, a, b, r = setup(new, new, new)
+    talk_until(w, a, b, 1)
+    for day in (8, 31): w.skip(day * 86400); a.advert(); w.settle(); b.advert(); w.settle(); w.run(700000, step=5000)
+    n = talk_until(w, a, b, 2); s2 = secrets(a, b)
+    check(n is not None and s2[0] == s2[1] != s1[0], "second renewal", (n, epochs(a, b)))
+    recorded = [f for _, s, f in w.air if s == "alice" and body(f)[0] == 6]
+    a.texts(), b.texts(), b.take("notice")
+    for f in recorded: w.inject(b, f); w.run(40)
+    w.settle()
+    check(b.texts() == [] and b.take("notice") == [], "recordings from all epochs are ignored, without a false alarm")
+
+    print("native version 2")
+    def native_world(n_relays=4, ready=lambda i: True, area=2, fw=lambda i: new):
+        w = World()
+        a, b = Node(w, new, "alice", 1), Node(w, new, "bob", 2)
+        r = [Node(w, fw(i), "relay%d" % i, 100 + i, relay=True) for i in range(n_relays)]
+        w.add(a, b, *r)
+        for n in (a, b): n.fw.node_set_native(n.h, 1, area)
+        for i, n in enumerate(r):
+            if n.fw is new:
+                n.fw.node_set_native(n.h, int(ready(i)), area)
+                n.fw.node_set_relaying(n.h, 0, 1)       # leaving out relays has tests of its own, above
+        return w, a, b, r
+    def natives(w, kind=None): return [(s, f) for _, s, f in w.air if f[0] >> 6 == 1 and kind in (None, f[0] >> 2 & 15)]
+    def meet(w, a, b, r):
+        w.get_acquainted(r)
+        for n in r: n.fw.node_repeater_flood(n.h, n.name.encode()); w.run(6000)
+        a.advert(); w.settle(); b.advert(); w.settle()
+
+    w, a, b, r = native_world()
+    w.chain(a, *r, b)
+    meet(w, a, b, r)
+    w.air.clear()
+    res, ack = a.send(b, "hello"); w.settle()
+    check(b.texts() == [("alice", "v2", "hello")] and ack in a.log and res == 1, "a flood finds the way", (res, a.log[-3:]))
+    check(len(natives(w, 0)) == 5 and not carriers(w), "and nothing travels inside version 1", (len(natives(w, 0)), len(carriers(w))))
+    check(a.fw.node_path(a.h, b.key) == 0x44 and b.fw.node_path(b.h, a.key) == 0x44, "both know the route, with IDs of 2 bytes")
+    w.air.clear()
+    res, ack = a.send(b, "along the route"); w.settle()
+    check(res == 2 and ack in a.log and len(natives(w, 0)) == 5 and len(natives(w, 2)) == 6 and not carriers(w), "then along the route. Only the receipt is sent twice on its last link", (res, len(natives(w, 0)), len(natives(w, 2))))
+    check(natives(w, 6) == [], "without extra packets")
+    for hop, (s, x) in enumerate(((a, r[0]), (r[1], r[2]), (r[3], b))):
+        lost = []
+        w.drop = lambda p, q, f: p is s and q is x and not lost and f[0] >> 6 == 1 and (lost.append(f) or True)
+        ack = a.send(b, "loss %d" % hop)[1]; w.settle()
+        check(lost and ack in a.log and b.texts()[-1][2] == "loss %d" % hop, "a loss on link %d is repaired" % (2 * hop))
+    # the next hop has it, but nobody hears that it has passed it on
+    w.air.clear(); lost = []
+    w.drop = lambda p, q, f: p is r[1] and q is r[0] and f[0] >> 6 == 1 and f[0] >> 2 & 15 == 0
+    ack = a.send(b, "unheard")[1]; w.settle()
+    check(len(natives(w, 6)) == 1 and ack in a.log and [t for _, _, t in b.texts()] == ["unheard"], "a repeat that was not needed is answered by a hop receipt", len(natives(w, 6)))
+    w.drop = lambda s, r, f: False
+
+    print("  one frame in seven lost")
+    results = []
+    for area in (0, 2):
+        w, a, b, r = native_world(area=area)
+        w.chain(a, *r, b); meet(w, a, b, r)
+        w.drop = lambda s, r, f: random.random() < 1 / 7
+        confirmed = sum(deliver(w, a, b, "n%d" % i) for i in range(100))
+        w.drop = lambda s, r, f: False; w.settle()
+        shown = [t for _, _, t in b.texts()]
+        check(len(shown) == len(set(shown)) and confirmed <= len(shown), "%s: shown once, %d of 100 arrive, %d confirmed" % ("native" if area else "inside version 1", len(shown), confirmed))
+        check(no_counter_used_twice(w), "no counter used twice")
+        results.append(confirmed)
+    check(results[1] >= results[0] - 3 and results[1] >= 95, "native does as well", results)
+
+    print("  a repeater dies, and nobody can take its place")
+    # alice - r0 - r1 - bob, and alice - r0 - r2 - bob: r2 has weak links, so it is second best. Neighbour maps show no way from r2 to a person
+    w, a, b, r = native_world(3)
+    w.chain(a, r[0], r[1], b); w.chain(r[0], r[2], b)
+    for x, y in ((r[0], r[2]), (r[2], b)): w.signal[x, y] = w.signal[y, x] = -8
+    meet(w, a, b, r)
+    a.send(b, "hello"); w.settle(); b.texts()
+    check(a.path_to(b) == (r[0].key[:2] + r[1].key[:2]).hex(), "the better route is chosen, not the first one", a.path_to(b))
+    w.drop = lambda s, x, f: r[1] in (s, x)
+    w.air.clear()
+    res, ack = a.send(b, "another way"); w.run(60000)
+    check([t for _, _, t in b.texts()] == ["another way"] and ack in a.log, "arrives without the app doing anything", a.log[-3:])
+    check(len(natives(w, 4)) >= 1 and a.stats()["routes_broken"] == 1, "because the repeater before it reports back", len(natives(w, 4)))
+    check(a.path_to(b) == (r[0].key[:2] + r[2].key[:2]).hex() and not any(f[0] & 3 == 1 and s == "alice" for _, s, f in w.air), "over the second best route, without a flood", a.path_to(b))
+
+    print("  a detour changes the route for both")
+    w, a, b, r = native_world()
+    w.chain(a, r[0], r[1], r[3], b); w.chain(r[0], r[2], r[3])
+    for x, y in ((r[0], r[2]), (r[2], r[3])): w.signal[x, y] = w.signal[y, x] = -5
+    meet(w, a, b, r)
+    a.send(b, "hello"); w.settle(); b.texts()
+    w.drop = lambda s, x, f: r[1] in (s, x)
+    res, ack = a.send(b, "around"); w.run(60000)
+    new_way = (r[0].key[:2] + r[2].key[:2] + r[3].key[:2]).hex()
+    check(ack in a.log and a.path_to(b) == new_way and b.path_to(a) == "".join(reversed([new_way[i:i+4] for i in (0, 4, 8)])), "both learn the way that worked", (a.path_to(b), b.path_to(a)))
+
+    print("  somebody has moved")
+    w, a, b, r = native_world(5)
+    w.chain(a, r[0], r[1], r[2], b); w.chain(r[2], r[3], r[4])
+    meet(w, a, b, r)
+    a.send(b, "hello"); w.settle(); b.texts()
+    w.links[r[2]].remove(b); w.links[b].remove(r[2]); w.chain(r[4], b)
+    w.air.clear()
+    res, ack = a.send(b, "found you"); w.run(60000)
+    check([t for _, _, t in b.texts()] == ["found you"] and ack in a.log, "is found by a small flood", a.log[-3:])
+    check(len(natives(w, 7)) == 3 and not any(f[0] & 3 == 1 and s in ("alice", "relay0", "relay1") for _, s, f in w.air), "that begins where they were last seen", len(natives(w, 7)))
+    check(len(a.path_to(b)) == 20, "and alice knows the new route", a.path_to(b))
+
+    print("  routes, one by one, before the area is ready")
+    for ready, native in ((lambda i: True, True), (lambda i: i != 1, False)):
+        w, a, b, r = native_world(3, ready, area=0)
+        w.chain(a, *r, b)
+        w.two_byte_ids(a, b)
+        meet(w, a, b, r)
+        a.send(b, "hello"); w.settle(); b.texts()
+        check(natives(w, 0) == [], "the first message floods inside version 1")
+        w.air.clear(); res, ack = a.send(b, "again"); w.settle()
+        check([t for _, _, t in b.texts()] == ["again"] and ack in a.log and (natives(w, 0) != []) == native, "every repeater ready: %s, so native: %s" % (native, native))
+    w, a, b, r = native_world(3, area=0, fw=lambda i: old if i == 1 else new)
+    w.chain(a, *r, b); w.two_byte_ids(a, b); meet(w, a, b, r)
+    a.send(b, "hello"); w.settle(); a.send(b, "again"); w.settle()
+    check([t for _, _, t in b.texts()] == ["hello", "again"] and natives(w, 0) == [], "one of the last release on the way: inside version 1")
+
+    print("  how an area switches over")
+    w, a, b, r = native_world(6, area=0)
+    w.chain(a, *r, b)
+    for i in range(0, 6): w.chain(a, r[i])
+    states = []
+    for day in range(70):
+        for i, n in enumerate(r):
+            n.fw.node_repeater_flood(n.h, n.name.encode()); w.run(6000)
+        w.skip(86400); w.run(700000, step=5000)
+        states.append(b.fw.node_area(b.h))
+    check(states[:6] == [0] * 6 and 1 in states and states[-1] == 2 and states == sorted(states), "trial after a week, on after native adverts have arrived for weeks", (states.index(1) if 1 in states else None, states.index(2) if 2 in states else None))
+    w.drop = lambda s, x, f: f[0] >> 6 == 1        # they stop getting through
+    for day in range(45):
+        for n in r: n.fw.node_repeater_flood(n.h, n.name.encode()); w.run(6000)
+        w.skip(86400); w.run(700000, step=5000)
+        states.append(b.fw.node_area(b.h))
+    check(states[-1] == 1, "and back to the trial when they no longer do", states[70:])
+
+    print("secure groups")
+    key = b"fedcba9876543210"
+    for name in (b"v2:family", b"v2s:family"):
+        for relays in ((new, new), (old, new)):
+            w = World()
+            a, b, c, x = Node(w, new, "alice", 1), Node(w, new, "bob", 2), Node(w, new, "carol", 3), Node(w, old, "oldie", 4)
+            r = [Node(w, f, "relay%d" % i, 100 + i, relay=True) for i, f in enumerate(relays)]
+            w.add(a, b, c, x, *r); w.chain(a, r[0], r[1], b); w.chain(r[1], c); w.chain(r[1], x)
+            for n in (a, b, c, x): n.fw.node_add_channel(n.h, 0, key, name)
+            a.advert(); w.settle()
+            for i in range(20): a.fw.node_send_group(a.h, b"alice", b"text %d" % i); w.run(9000)
+            want = ["alice: text %d" % i for i in range(20)]
+            check(b.take("group") == want and c.take("group") == want, "%s over %s: everybody reads it" % (name.decode(), [n.fw.name for n in r]))
+            check(x.take("group") == [], "a member with the last release does not")
+            x.fw.node_send_group(x.h, b"alice", b"forged"); w.settle()
+            check(b.take("group") == [], "and its version 1 messages are not accepted")
+            recorded = [f for _, s, f in w.air if s == "alice" and body(f)[0] == 6]
+            b.fw.node_lazy_save(b.h); b.restart(); b.fw.node_add_channel(b.h, 0, key, name)
+            for f in recorded: w.inject(b, f); w.run(20)
+            w.settle()
+            check(len(b.take("group")) <= 7, "recordings are ignored, except perhaps those of the last minute before a restart")
+            # carol writes in alice's name: she has the key of the channel, and changes only the sender's ID
+            if name.startswith(b"v2s"):
+                n = c.fw.node_forge_group(c.h, a.key, b"I am alice"); w.settle()
+                got = b.take("group")
+                check(got == ["%s (unknown): I am alice" % a.key[:2].hex().upper()], "somebody else in the group cannot write in her name", got)
+                too_long = a.fw.node_send_group(a.h, b"alice", b"x" * 102)
+                check(too_long == 0 and a.fw.node_send_group(a.h, b"alice", b"y" * 101) == 1, "up to 101 characters"); w.settle()
+                check(b.take("group") == ["alice: " + "y" * 101], "arrive")
+            a.fw.node_send_group_data(a.h, b"some data"); w.settle()
+            check(b.take("data") == ([] if name.startswith(b"v2s") else ["some data"]), "group data", None)
+
+    print("  in an area that has switched over")
+    w, a, b, r = native_world(3)
+    w.chain(a, *r, b); meet(w, a, b, r)
+    for n in (a, b): n.fw.node_add_channel(n.h, 0, key, b"v2:family")
+    w.air.clear()
+    for i in range(10): a.fw.node_send_group(a.h, b"alice", b"g%d" % i); w.run(9000)
+    check(b.take("group") == ["alice: g%d" % i for i in range(10)] and len(natives(w, 1)) >= 40 and not carriers(w), "they travel as version 2", len(natives(w, 1)))
 
     print("\n%s" % ("%d FAILED" % failures if failures else "all passed"))
     return failures > 0

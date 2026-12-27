@@ -998,6 +998,14 @@ void MyMesh::begin() {
     }
     _store->saveMainIdentity(self_id);
   }
+#ifdef ENABLE_V2
+  {     // radio noise, as for a new identity
+    uint8_t noise[PRV_KEY_SIZE];
+    radio_new_identity().writeTo(noise, sizeof(noise));
+    seedV2Random(noise, sizeof(noise));
+    clean(noise, sizeof(noise));
+  }
+#endif
 
 // if name is provided as a build flag, use that as default node name instead
 #ifdef ADVERT_NAME
@@ -1048,6 +1056,7 @@ void MyMesh::begin() {
   _store->loadContacts(this);
 #ifdef ENABLE_V2
   _store->loadV2States(this);
+  loadV2Keys();
 #endif
   bootstrapRTCfromContacts();
   addChannel("Public", PUBLIC_GROUP_PSK); // pre-configure public channel
@@ -1570,7 +1579,7 @@ void MyMesh::handleCmdFrame(size_t len) {
       saveContacts();
     }
   #ifdef ENABLE_V2
-    if (dirty_v2_expiry) saveV2States();
+    if (dirty_v2_expiry) { saveV2Keys(); saveV2States(); }
   #endif
     board.reboot();
   } else if (cmd_frame[0] == CMD_GET_BATT_AND_STORAGE) {
@@ -1610,6 +1619,7 @@ void MyMesh::handleCmdFrame(size_t len) {
           _store->loadV2States(this);
           resetV2Counters();
           saveV2States();
+          saveV2Keys();
         #endif
         } else {
           writeErrFrame(ERR_CODE_FILE_IO_ERROR);
@@ -2156,6 +2166,39 @@ bool MyMesh::saveV2States() {
   return true;
 }
 
+// The keyrings are written as they are, with the group counters in front
+#define V2_KEYS_VERSION   1
+
+bool MyMesh::saveV2Keys() {
+  v2_group_saved[0] = v2_group_sent.limit();
+  v2_group_saved[1] = v2_group_highest;
+  return _store->saveV2Blob("/v2group", V2_KEYS_VERSION, (const uint8_t *)v2_group_saved, sizeof(v2_group_saved))
+    && _store->saveV2Blob("/v2keys", V2_KEYS_VERSION, (const uint8_t *)v2_keyrings, sizeof(v2_keyrings));
+}
+
+void MyMesh::loadV2Keys() {
+  if (!_store->loadV2Blob("/v2keys", V2_KEYS_VERSION, (uint8_t *)v2_keyrings, sizeof(v2_keyrings))) memset((void *)v2_keyrings, 0, sizeof(v2_keyrings));
+  if (_store->loadV2Blob("/v2group", V2_KEYS_VERSION, (uint8_t *)v2_group_saved, sizeof(v2_group_saved))) {
+    v2_group_sent = mcv2::SendCounter(v2_group_saved[0]);
+    v2_group_highest = v2_group_saved[1];
+    v2_group_floor = v2_group_highest > 60 ? v2_group_highest - 60 : 0;      // anything older may have been shown before
+  }
+#ifdef V2_NATIVE
+  if (!_store->loadV2Blob("/v2area", 1, (uint8_t *)&v2_area, sizeof(v2_area))) v2_area.reset();
+#endif
+}
+
+// Phone apps have no place for such a notice, so it goes into the chat with this contact
+void MyMesh::onV2Notice(const ContactInfo& contact, const char* text) {
+  mesh::Packet* pkt = obtainNewPacket();
+  if (pkt == NULL) return;
+  char line[200];
+  snprintf(line, sizeof(line), "[Notice from your own radio] %s", text);
+  pkt->header = ROUTE_TYPE_DIRECT;
+  queueMessage(contact, TXT_TYPE_PLAIN, pkt, getRTCClock()->getCurrentTimeUnique(), NULL, 0, line);
+  releasePacket(pkt);
+}
+
 void MyMesh::onV2StateChanged() {
   if (dirty_v2_expiry == 0) dirty_v2_expiry = futureMillis(LAZY_CONTACTS_WRITE_DELAY);
 }
@@ -2165,9 +2208,9 @@ bool MyMesh::handleV2Command(const char* command, char* reply) {
   if (strcmp(command, "get v2") == 0) {
     int able = 0;
     for (int i = 0; i < getTotalContactSlots(); i++) able += usesV2(*getContactSlot(i));
-    sprintf(reply, "> %s, contacts %d, sent %lu, confirmed %lu, received %lu, repeats %lu, v1 refused %lu", !v2_tested ? "SELF-TEST FAILED" : isV2Enabled() ? "on" : "off",
-      able, (unsigned long)v2_stats.sent, (unsigned long)v2_stats.confirmed, (unsigned long)v2_stats.received,
-      (unsigned long)v2_stats.repeats, (unsigned long)v2_stats.refused_v1);
+    sprintf(reply, "> %s, contacts %d, sent %lu (%lu native), confirmed %lu, received %lu, repeats %lu, v1 refused %lu, unreadable %lu", !v2_tested ? "SELF-TEST FAILED" : isV2Enabled() ? "on" : "off",
+      able, (unsigned long)v2_stats.sent, (unsigned long)v2_stats.sent_native, (unsigned long)v2_stats.confirmed, (unsigned long)v2_stats.received,
+      (unsigned long)v2_stats.repeats, (unsigned long)v2_stats.refused_v1, (unsigned long)v2_stats.unreadable);
   #ifdef NRF52_PLATFORM
     // least that was ever left of the loop task's 4 KB
     sprintf(&reply[strlen(reply)], ", stack %lu", (unsigned long)(uxTaskGetStackHighWaterMark(NULL) * sizeof(StackType_t)));
@@ -2180,14 +2223,42 @@ bool MyMesh::handleV2Command(const char* command, char* reply) {
     strcpy(reply, "OK - now send an advert, so that your contacts know");
     return true;
   }
+#ifdef V2_NATIVE
+  if (strcmp(command, "get v2.native") == 0) {
+    static const char* const names[] = {"dormant", "trial", "on"};
+    mcv2::Report r = v2_area.report();
+    sprintf(reply, "> %s, area %s, %d of %d repeaters ready, %d days towards a change, adverts in 28 days: %d v1, %d v2, broken routes %lu", isV2NativeAllowed() ? "on" : "off",
+      names[(int)v2_area.state()], r.repeaters_ready, r.repeaters_seen, v2_area.days(), r.plain_adverts, r.native_adverts, (unsigned long)v2_stats.routes_broken);
+    return true;
+  }
+  if (strcmp(command, "set v2.native on") == 0 || strcmp(command, "set v2.native off") == 0) {
+    _prefs.v2_native_off = command[15] == 'f';
+    savePrefs();
+    strcpy(reply, "OK - now send an advert");
+    return true;
+  }
+  if (memcmp(command, "v2.area ", 8) == 0) {       // for tests: 0 = dormant, 1 = trial, 2 = on
+    int a = command[8] - '0';
+    if (a < 0 || a > 2) { strcpy(reply, "Error, must be: 0, 1 or 2"); return true; }
+    v2_area.force((mcv2::Area)a);
+    strcpy(reply, "OK - until the next change");
+    return true;
+  }
+#endif
+  if (memcmp(command, "v2.restart ", 11) == 0) {
+    const ContactInfo* contact = searchContactsByPrefix(&command[11]);
+    if (contact) restartV2(*contact);
+    strcpy(reply, contact ? "OK - with the long-term keys, until new ones are agreed" : "Error, no such contact");
+    return true;
+  }
   if (memcmp(command, "get v2 ", 7) == 0) {
     const ContactInfo* contact = searchContactsByPrefix(&command[7]);
     if (contact == NULL) {
       strcpy(reply, "Error, no such contact");
     } else {
       const V2State& s = contact->v2;
-      sprintf(reply, "> %s: next message in %s, advert says %04X, has written v2: %s, sent up to %lu, received up to %lu", contact->name,
-        usesV2(*contact) ? "v2" : "v1", s.caps, s.isUsed() ? "yes" : "no", (unsigned long)s.send_next, (unsigned long)s.window.highest());
+      sprintf(reply, "> %s: next message in %s, advert says %04X, has written v2: %s, keys renewed: %d times, sent up to %lu, received up to %lu", contact->name,
+        usesV2(*contact) ? "v2" : "v1", s.caps, s.isUsed() ? "yes" : "no", getV2Epoch(*contact), (unsigned long)s.sent.next(), (unsigned long)s.window.highest());
     }
     return true;
   }
@@ -2252,7 +2323,7 @@ bool MyMesh::handleCommand(const char* command, uint32_t sender_timestamp, char*
 
   if (strcmp(command, "reboot") == 0) {
   #ifdef ENABLE_V2
-    if (dirty_v2_expiry) saveV2States();
+    if (dirty_v2_expiry) { saveV2Keys(); saveV2States(); }
   #endif
     board.reboot(); // doesn't return
     return true;
@@ -2608,6 +2679,7 @@ void MyMesh::checkCLIRescueCmd() {
         saveChannels();
       #ifdef ENABLE_V2
         saveV2States();
+        saveV2Keys();
       #endif
         Serial.println("  > erase and rebuild done");
       } else {
@@ -2805,7 +2877,7 @@ void MyMesh::loop() {
   }
 #ifdef ENABLE_V2
   if (dirty_v2_expiry && millisHasNowPassed(dirty_v2_expiry)) {
-    if (!saveV2States()) dirty_v2_expiry = futureMillis(60000);   // try again later
+    if (!saveV2Keys() || !saveV2States()) dirty_v2_expiry = futureMillis(60000);   // try again later
   }
 #endif
 }

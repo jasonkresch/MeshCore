@@ -1,4 +1,7 @@
 #include <helpers/BaseChatMesh.h>
+#ifdef ENABLE_V2
+  #include <helpers/v2/V2Group.h>
+#endif
 #include <Utils.h>
 #include <helpers/UTF8Helpers.h>
 
@@ -19,13 +22,23 @@ void BaseChatMesh::sendFloodScoped(const mesh::GroupChannel& channel, mesh::Pack
   sendFlood(pkt, delay_millis);
 }
 
+#ifdef ENABLE_V2
+uint16_t BaseChatMesh::getV2Caps() const {
+  if (!isV2Enabled()) return 0;
+#ifdef V2_NATIVE
+  if (!isV2NativeAllowed()) return ADV_CAPABILITIES & ~ADV_CAP_V2_NATIVE_OK;
+#endif
+  return ADV_CAPABILITIES;
+}
+#endif
+
 mesh::Packet* BaseChatMesh::createSelfAdvert(const char* name) {
   uint8_t app_data[MAX_ADVERT_DATA_SIZE];
   uint8_t app_data_len;
   {
     AdvertDataBuilder builder(ADV_TYPE_CHAT, name);
   #ifdef ENABLE_V2
-    if (!isV2Enabled()) builder.setFeat1(0);
+    builder.setFeat1(getV2Caps());
   #endif
     app_data_len = builder.encodeTo(app_data);
   }
@@ -39,7 +52,7 @@ mesh::Packet* BaseChatMesh::createSelfAdvert(const char* name, double lat, doubl
   {
     AdvertDataBuilder builder(ADV_TYPE_CHAT, name, lat, lon);
   #ifdef ENABLE_V2
-    if (!isV2Enabled()) builder.setFeat1(0);
+    builder.setFeat1(getV2Caps());
   #endif
     app_data_len = builder.encodeTo(app_data);
   }
@@ -138,6 +151,14 @@ void BaseChatMesh::onAdvertRecv(mesh::Packet* packet, const mesh::Identity& id, 
     return;
   }
 
+#if defined(ENABLE_V2) && defined(V2_NATIVE)
+  bool is_native = packet->getPayloadVer() == PAYLOAD_VER_2;
+  uint32_t day = getRTCClock()->getCurrentTime() / 86400;
+  if (parser.getType() == ADV_TYPE_REPEATER && day > V2_CLOCK_IS_SET / 86400) {
+    v2_area.onAdvert(id.pub_key, parser.getFeat1(), is_native, packet->isRouteFlood() && packet->getPathHashCount() > 0, day);
+  }
+#endif
+
   ContactInfo* from = NULL;
   for (int i = 0; i < num_contacts; i++) {
     if (contacts[i].isEmptySlot()) continue;
@@ -160,6 +181,18 @@ void BaseChatMesh::onAdvertRecv(mesh::Packet* packet, const mesh::Identity& id, 
     plen = packet->writeTo(temp_buf);
     packet->header = save;
   }
+#if defined(ENABLE_V2) && defined(V2_NATIVE)
+  if (is_native) {      // keep it as version 1, which everybody can read.  Both sign the same content
+    const uint8_t* fixed = &packet->payload[1];
+    int signed_len = PUB_KEY_SIZE + 4 + app_data_len;
+    plen = 0;
+    temp_buf[plen++] = PAYLOAD_TYPE_ADVERT << PH_TYPE_SHIFT | ROUTE_TYPE_FLOOD;
+    temp_buf[plen++] = 0;    // no path
+    memcpy(&temp_buf[plen], fixed, PUB_KEY_SIZE + 4); plen += PUB_KEY_SIZE + 4;
+    memcpy(&temp_buf[plen], &fixed[signed_len], SIGNATURE_SIZE); plen += SIGNATURE_SIZE;
+    memcpy(&temp_buf[plen], app_data, app_data_len); plen += app_data_len;
+  }
+#endif
 
   if (from && from->type == ADV_TYPE_NONE) {   // already in contacts, but from a temporary ANON_REQ ?
     memset(from, 0, sizeof(*from));  // clear the anon/temp slot
@@ -269,9 +302,9 @@ void BaseChatMesh::onPeerDataRecv(mesh::Packet* packet, uint8_t type, int sender
       // Perhaps it has only forgotten that we read version 2.  This reminds it, in place of the ACK that it waits for, and then
       // its next attempt goes out in version 2.
       if (packet->isRouteFlood()) {
-        sendV2Route(from, packet->path, packet->path_len, V2_CONFIRMS_NOTHING, true, V2_REPLY_DELAY);
+        sendV2Route(from, V2Path(packet->path, packet->path_len), V2Path(), V2Path(), V2_CONFIRMS_NOTHING, false, V2_REPLY_DELAY);
       } else {
-        sendV2Route(from, NULL, OUT_PATH_UNKNOWN, V2_CONFIRMS_NOTHING, false, V2_REPLY_DELAY);
+        sendV2Route(from, V2Path(), V2Path(), V2Path(from.out_path, from.out_path_len), V2_CONFIRMS_NOTHING, false, V2_REPLY_DELAY);
       }
   #endif
     } else if (flags == TXT_TYPE_PLAIN) {
@@ -439,6 +472,9 @@ int BaseChatMesh::searchChannelsByHash(const uint8_t* hash, mesh::GroupChannel d
     // foreign message is delivered as if it belonged to that channel. Any node
     // with a free channel slot would otherwise act as a null-key sink.
     if (channels[i].name[0] == 0) continue;
+  #ifdef ENABLE_V2
+    if (getV2ChannelType(i) != mcv2::CHANNEL_V1) continue;      // version 1 messages are not to be trusted there
+  #endif
     if (channels[i].channel.hash[0] == hash[0]) {
       dest[n++] = channels[i].channel;
     }
@@ -610,6 +646,11 @@ bool BaseChatMesh::sendGroupMessage(uint32_t timestamp, mesh::GroupChannel& chan
     return false;
   }
 
+#if defined(ENABLE_V2) && defined(MAX_GROUP_CHANNELS)
+  int idx = findChannelIdx(channel);
+  if (getV2ChannelType(idx) != mcv2::CHANNEL_V1) return sendV2Group(idx, mcv2::TEXT, NULL, 0, (const uint8_t *)text, text_len);
+#endif
+
   uint8_t temp[5+MAX_TEXT_LEN+32];
   memcpy(temp, &timestamp, 4);   // mostly an extra blob to help make packet_hash unique
   temp[4] = 0;  // TXT_TYPE_PLAIN
@@ -639,6 +680,14 @@ bool BaseChatMesh::sendGroupData(mesh::GroupChannel& channel, uint8_t* path, uin
     MESH_DEBUG_PRINTLN("sendGroupData: data_len=%d exceeds max=%d", data_len, MAX_GROUP_DATA_LENGTH);
     return false;
   }
+
+#if defined(ENABLE_V2) && defined(MAX_GROUP_CHANNELS)
+  int idx = findChannelIdx(channel);
+  if (getV2ChannelType(idx) != mcv2::CHANNEL_V1) {
+    uint8_t head[2] = {(uint8_t)data_type, (uint8_t)(data_type >> 8)};
+    return sendV2Group(idx, mcv2::GROUP_DATA, head, 2, data, data_len);
+  }
+#endif
 
   uint8_t temp[3 + MAX_GROUP_DATA_LENGTH];
   temp[0] = (uint8_t)(data_type & 0xFF);
@@ -1091,6 +1140,10 @@ void BaseChatMesh::loop() {
     onSendTimeout();
     txt_send_timeout = 0;
   }
+
+#ifdef ENABLE_V2
+  loopV2();
+#endif
 
   if (_pendingLoopback) {
     onRecvPacket(_pendingLoopback);  // loop-back, as if received over radio

@@ -45,6 +45,11 @@ int Mesh::searchChannelsByHash(const uint8_t* hash, GroupChannel channels[], int
 }
 
 DispatcherAction Mesh::relayNewerVersion(Packet* pkt) {
+  // Nobody can tell what these are, so they may only take a tenth of the airtime
+  uint32_t now = _ms->getMillis();
+  unknown_load *= expf(-(float)(now - last_unknown) / 60000.0f);
+  last_unknown = now;
+  if (unknown_load > 0.1f) return ACTION_RELEASE;
   // Uses only the route, which keeps the same layout in every version.  Repeats are recognised by the last 8 bytes, see
   // Packet::getIdBytes(): a node that does know the version may have updated what comes before them.
   if (pkt->isRouteFlood()) {
@@ -52,17 +57,193 @@ DispatcherAction Mesh::relayNewerVersion(Packet* pkt) {
     cancelRedundantRelay(pkt);
     if (_tables->wasSeen(pkt)) return ACTION_RELEASE;
     _tables->markSeen(pkt);
+    unknown_load += _radio->getEstAirtimeFor(pkt->getRawLength()) / 60000.0f;
     return routeRecvPacket(pkt);
   }
   // no hops left: meant for whoever hears it, so not ours to pass on
   if (pkt->getPathHashCount() == 0 || !self_id.isHashMatch(pkt->path, pkt->getPathHashSize())
     || !allowPacketForward(pkt) || _tables->wasSeen(pkt)) return ACTION_RELEASE;
   _tables->markSeen(pkt);
+  unknown_load += _radio->getEstAirtimeFor(pkt->getRawLength()) / 60000.0f;
   removeSelfFromPath(pkt);
   return ACTION_RETRANSMIT_DELAYED(0, getDirectRetransmitDelay(pkt));
 }
 
+#ifdef V2_NATIVE
+Packet* Mesh::createNativeAdvert(const LocalIdentity& id, const uint8_t* app_data, size_t app_data_len) {
+  if (app_data_len == 0 || app_data_len > MAX_ADVERT_DATA_SIZE) return NULL;
+  Packet* pkt = obtainNewPacket();
+  if (pkt == NULL) return NULL;
+  pkt->header = PAYLOAD_VER_2 << PH_VER_SHIFT | mcv2::ADVERT << PH_TYPE_SHIFT;
+  uint8_t* fixed = &pkt->payload[1];
+  uint32_t timestamp = _rtc->getCurrentTime();
+  pkt->payload[0] = 0;       // cost
+  memcpy(fixed, id.pub_key, PUB_KEY_SIZE);
+  memcpy(&fixed[PUB_KEY_SIZE], &timestamp, 4);
+  memcpy(&fixed[PUB_KEY_SIZE + 4], app_data, app_data_len);
+  int signed_len = PUB_KEY_SIZE + 4 + app_data_len;
+  id.sign(&fixed[signed_len], fixed, signed_len);
+  pkt->payload_len = 1 + signed_len + SIGNATURE_SIZE;
+  return pkt;
+}
+
+bool Mesh::onNativeAdvertRecv(Packet* pkt, const uint8_t* fixed, size_t len) {
+  int signed_len = len - SIGNATURE_SIZE, data_len = signed_len - PUB_KEY_SIZE - 4;
+  Identity id(fixed);
+  if (data_len > MAX_ADVERT_DATA_SIZE || self_id.matches(id.pub_key) || !id.verify(&fixed[signed_len], fixed, signed_len)) return false;
+  uint32_t timestamp;
+  uint8_t data[MAX_ADVERT_DATA_SIZE];
+  memcpy(&timestamp, &fixed[PUB_KEY_SIZE], 4);
+  memcpy(data, &fixed[PUB_KEY_SIZE + 4], data_len);
+  onAdvertRecv(pkt, id, timestamp, data, data_len);
+  return true;
+}
+
+// The rules are in https://github.com/jasonkresch/meshcore-v2-proposal/blob/main/docs/v2-spec.md#8-delivery
+DispatcherAction Mesh::onRecvNative(Packet* pkt) {
+  mcv2::Native v2;
+  if (!v2.parse(pkt->getPayloadType(), pkt->isRouteFlood(), pkt->payload, pkt->payload_len)) return ACTION_RELEASE;
+  int count = pkt->getPathHashCount();
+  if (count > 0 && pkt->getPathHashSize() != mcv2::ID_SIZE) return ACTION_RELEASE;
+
+  if (pkt->isRouteFlood()) {
+    if (filterRecvFloodPacket(pkt)) return ACTION_RELEASE;
+    uint8_t cost = mcv2::addCost(v2.cost(), mcv2::linkCost(getMargin(pkt)));
+    cancelRedundantRelay(pkt, cost);
+  #ifdef ENABLE_V2
+    onV2FloodCopy(pkt, v2.tag(), cost);
+  #endif
+    if (_tables->wasSeen(pkt)) return ACTION_RELEASE;
+    _tables->markSeen(pkt);
+    pkt->payload[0] = cost;
+    for (int i = 0; i < count; i++) if (self_id.isHashMatch(&pkt->path[i * mcv2::ID_SIZE], mcv2::ID_SIZE)) return ACTION_RELEASE;     // has been here
+    if (v2.kind == mcv2::ADVERT) {
+      if (!onNativeAdvertRecv(pkt, v2.fixed, v2.fixed_len)) return ACTION_RELEASE;
+    }
+  #ifdef ENABLE_V2
+    else if (onV2Recv(pkt, v2.kind, v2.fixed, v2.fixed_len)) return ACTION_RELEASE;     // for us, so not passed on
+  #endif
+    if (v2.kind == mcv2::RECEIPT) cancelPendingFinalHopResend(pkt);
+    if (v2.kind == mcv2::LOCAL && pkt->payload[1]-- == 0) return ACTION_RELEASE;
+    return routeRecvPacket(pkt);
+  }
+
+  if (v2.kind == mcv2::HOP_RECEIPT) {      // the next hop has the packet already, so it will not be heard passing it on
+    for (int i = 0; count == 0 && i < _mgr->getOutboundTotal(); i++) {
+      Packet* q = _mgr->getOutboundByIdx(i);
+      mcv2::Native sent;
+      if (q->sending_attempts == 0 || !q->isRouteDirect() || q->getPayloadVer() != PAYLOAD_VER_2) continue;
+      if (!sent.parse(q->getPayloadType(), false, q->payload, q->payload_len) || memcmp(sent.tag(), v2.fixed, 4) != 0) continue;
+      noteResendEcho(q);
+      releasePacket(_mgr->removeOutboundByIdx(i));
+      break;
+    }
+    return ACTION_RELEASE;
+  }
+
+  bool is_next_hop = count > 0 && self_id.isHashMatch(pkt->path, mcv2::ID_SIZE);
+  if (!is_next_hop) {        // is this the next hop passing on what we have sent?
+    for (int i = 0; i < _mgr->getOutboundTotal(); i++) {
+      Packet* q = _mgr->getOutboundByIdx(i);
+      if (q->sending_attempts == 0 || !pkt->isRetryMatch(q)) continue;
+      noteResendEcho(q);
+      releasePacket(_mgr->removeOutboundByIdx(i));
+      return ACTION_RELEASE;
+    }
+    if (v2.kind == mcv2::RECEIPT) cancelPendingFinalHopResend(pkt);
+    if (count > 0) return ACTION_RELEASE;
+  }
+  if (is_next_hop && !allowPacketForward(pkt)) return ACTION_RELEASE;
+  if (_tables->wasSeen(pkt)) {
+  #ifdef ENABLE_V2
+    if (count == 0 && !isForUsV2(v2.kind, v2.fixed)) return ACTION_RELEASE;
+  #else
+    if (count == 0) return ACTION_RELEASE;
+  #endif
+    sendHopReceipt(v2);      // whoever sent it to us does not know that we have it
+    return ACTION_RELEASE;
+  }
+  _tables->markSeen(pkt);
+
+  if (count == 0) {
+  #ifdef ENABLE_V2
+    onV2Recv(pkt, v2.kind, v2.fixed, v2.fixed_len);
+  #endif
+    return ACTION_RELEASE;
+  }
+  if (v2.kind == mcv2::RECEIPT) cancelPendingFinalHopResend(pkt);     // it comes from where we have sent the message
+
+  // Our ID moves from the hops to come to those passed
+  if (v2.passed() >= mcv2::MAX_HOPS || pkt->payload_len + mcv2::ID_SIZE > MAX_PACKET_PAYLOAD) return ACTION_RELEASE;
+  uint8_t* end_of_hops = &pkt->payload[v2.hops_len];
+  memmove(end_of_hops + mcv2::ID_SIZE, end_of_hops, v2.fixed_len);
+  self_id.copyHashTo(end_of_hops, mcv2::ID_SIZE);
+  pkt->payload[0]++;
+  pkt->payload_len += mcv2::ID_SIZE;
+  removeSelfFromPath(pkt);
+  // On the last link, a message is answered by a receipt, which will be heard.  A receipt is not, so it is simply sent twice.
+  pkt->final_hop_ack_resend = count == 1 && (v2.kind == mcv2::MESSAGE || v2.kind == mcv2::RECEIPT);
+  uint32_t airtime = _radio->getEstAirtimeFor(pkt->getRawLength());
+  return ACTION_RETRANSMIT_DELAYED(0, _rng->nextInt(20, 21 + airtime * 3 / 10));
+}
+
+void Mesh::sendHopReceipt(const mcv2::Native& received) {
+  Packet* pkt = obtainNewPacket();
+  if (pkt == NULL) return;
+  pkt->header = PAYLOAD_VER_2 << PH_VER_SHIFT | mcv2::HOP_RECEIPT << PH_TYPE_SHIFT;
+  pkt->payload[0] = 0;
+  memcpy(&pkt->payload[1], received.tag(), 4);
+  pkt->payload[5] = 0;       // status: has it
+  pkt->payload_len = 1 + mcv2::HOP_RECEIPT_SIZE;
+  sendZeroHop(pkt, _rng->nextInt(0, 100));
+}
+
+// The next hop has stayed silent after all tries, and there is no way around it
+void Mesh::onHopFailed(Packet* pkt) {
+  mcv2::Native v2;
+  if (pkt->getPayloadVer() != PAYLOAD_VER_2 || !v2.parse(pkt->getPayloadType(), false, pkt->payload, pkt->payload_len)) return;
+  bool is_ours = v2.passed() == 0;      // else the last of those passed is ourselves
+  if (is_ours) {
+    onRouteBroken(v2.tag());
+    return;
+  }
+  if (pkt->getPathHashCount() == 0) {
+    if (v2.kind != mcv2::MESSAGE) return;
+    // The person is not where they were.  Look for them nearby.
+    Packet* local = obtainNewPacket();
+    if (local == NULL) return;
+    local->header = PAYLOAD_VER_2 << PH_VER_SHIFT | mcv2::LOCAL << PH_TYPE_SHIFT;
+    local->payload[0] = mcv2::addCost(0, mcv2::LOWEST_COST * v2.passed());
+    local->payload[1] = mcv2::LOCAL_RELAYS;
+    memcpy(&local->payload[2], v2.fixed, v2.fixed_len);
+    local->payload_len = 2 + v2.fixed_len;
+    local->header |= ROUTE_TYPE_FLOOD;
+    local->path_len = Packet::copyPath(local->path, v2.passedIds(), mcv2::PATH_SIZE_BITS | v2.passed());     // the way so far
+    _tables->markSeen(local);
+    sendPacket(local, 1);
+    return;
+  }
+  // Tell the sender, back along the hops passed.  If this gets lost, the sender's own timer will do.
+  if (v2.kind != mcv2::MESSAGE && v2.kind != mcv2::ROUTE) return;
+  Packet* report = obtainNewPacket();
+  if (report == NULL) return;
+  report->header = PAYLOAD_VER_2 << PH_VER_SHIFT | mcv2::BROKEN << PH_TYPE_SHIFT;
+  report->payload[0] = 0;
+  self_id.copyHashTo(&report->payload[1], 2);
+  memcpy(&report->payload[3], pkt->path, 2);
+  memcpy(&report->payload[5], v2.tag(), 4);
+  report->payload_len = 1 + mcv2::BROKEN_SIZE;
+  uint8_t back[mcv2::MAX_HOPS * mcv2::ID_SIZE];
+  int n = v2.passed() - 1;
+  for (int i = 0; i < n; i++) memcpy(&back[i * mcv2::ID_SIZE], v2.passedIds() + (n - 1 - i) * mcv2::ID_SIZE, mcv2::ID_SIZE);
+  sendDirect(report, back, mcv2::PATH_SIZE_BITS | n);
+}
+#endif
+
 DispatcherAction Mesh::onRecvPacket(Packet* pkt) {
+#ifdef V2_NATIVE
+  if (pkt->getPayloadVer() == PAYLOAD_VER_2) return onRecvNative(pkt);
+#endif
   if (pkt->getPayloadVer() > PAYLOAD_VER_1) return relayNewerVersion(pkt);
 
   if (pkt->isRouteDirect() && pkt->getPayloadType() == PAYLOAD_TYPE_TRACE) {
@@ -214,7 +395,7 @@ DispatcherAction Mesh::onRecvPacket(Packet* pkt) {
 
       if (!_tables->wasSeen(pkt)) {
         _tables->markSeen(pkt);
-        if (isV2Carrier(pkt, mcv2::RECEIPT)) cancelPendingFinalHopResend(pkt);   // proof of arrival, like an ACK above
+        if (isV2(pkt, mcv2::RECEIPT)) cancelPendingFinalHopResend(pkt);   // proof of arrival, like an ACK above
 
         // Detect the final relay hop: only our own hash remained in the path, so after
         // removeSelfFromPath() the destination is reached implicitly (it lives in the payload
@@ -224,7 +405,7 @@ DispatcherAction Mesh::onRecvPacket(Packet* pkt) {
         // mark this packet to allow exactly one ACK-cancellable resend (see resendPacket() and
         // cancelPendingFinalHopResend()): the resend self-cancels on the returning ACK, so the
         // destination is not flooded.
-        if (pkt->getPathHashCount() == 1 && (pkt->getPayloadType() == PAYLOAD_TYPE_TXT_MSG || isV2Carrier(pkt, mcv2::MESSAGE))) {
+        if (pkt->getPathHashCount() == 1 && (pkt->getPayloadType() == PAYLOAD_TYPE_TXT_MSG || isV2(pkt, mcv2::MESSAGE))) {
           pkt->final_hop_ack_resend = true;
         }
 
@@ -375,10 +556,10 @@ direct_path_done:
         // The marker can also be the hash of an ordinary channel, so go on below if this is not a version 2 packet for us
         mcv2::Kind kind;
         size_t fixed_len;
-        const uint8_t* fixed = pkt->getPayloadType() == PAYLOAD_TYPE_GRP_DATA ? mcv2::unwrapCarrier(pkt->payload, pkt->payload_len, kind, fixed_len) : NULL;
-        if (fixed && onV2CarrierRecv(pkt, kind, fixed, fixed_len)) break;   // for us, so not passed on
+        const uint8_t* fixed = viewV2(pkt, kind, fixed_len);
+        if (fixed && onV2Recv(pkt, kind, fixed, fixed_len)) break;   // for us, so not passed on
       #endif
-        if (isV2Carrier(pkt, mcv2::RECEIPT)) cancelPendingFinalHopResend(pkt);   // flooded, as the destination knows no way back
+        if (isV2(pkt, mcv2::RECEIPT)) cancelPendingFinalHopResend(pkt);   // flooded, as the destination knows no way back
         // scan channels DB, for all matching hashes of 'channel_hash' (max 4 matches supported ATM)
         GroupChannel channels[4];
         int num = searchChannelsByHash(&channel_hash, channels, 4);
@@ -480,7 +661,7 @@ direct_path_done:
 
 // Another copy of a flood that we are still waiting to relay.  Perhaps everybody around has now heard it from someone else.
 // Works before the duplicate check, which would discard this copy.
-void Mesh::cancelRedundantRelay(const Packet* pkt) {
+void Mesh::cancelRedundantRelay(const Packet* pkt, int native_cost) {
 #ifdef NEIGHBOUR_MAPS
   uint16_t len, q_len;
   const uint8_t* id = pkt->getIdBytes(len);
@@ -492,6 +673,16 @@ void Mesh::cancelRedundantRelay(const Packet* pkt) {
 
     noteSenders(q, pkt);
     q->_new_copy = true;
+  #ifdef V2_NATIVE
+    // Of a version 2 flood, pass on the copy that has come the better way
+    if (native_cost < 256 && native_cost < q->payload[0] && pkt->getPathHashCount() < mcv2::MAX_HOPS) {
+      q->path_len = Packet::copyPath(q->path, pkt->path, pkt->path_len);
+      int n = q->getPathHashCount();
+      self_id.copyHashTo(&q->path[n * mcv2::ID_SIZE], mcv2::ID_SIZE);
+      q->setPathHashCount(n + 1);
+      q->payload[0] = native_cost;
+    }
+  #endif
     if (!isRelayNeeded(q)) {
       _mgr->removeOutboundByIdx(i);
       onRelayLeftOut(q);
@@ -534,7 +725,7 @@ void Mesh::cancelPendingFinalHopResend(const Packet* v2_receipt) {
   for (int i = 0; i < _mgr->getOutboundTotal(); i++) {
     Packet* queued = _mgr->getOutboundByIdx(i);
     if (queued && queued->final_hop_ack_resend && queued->sending_attempts > 0 &&
-        queued->isRouteDirect() && (v2_receipt ? isV2ReceiptFor(v2_receipt, queued) : queued->getPayloadType() == PAYLOAD_TYPE_TXT_MSG)) {
+        queued->isRouteDirect() && (v2_receipt ? isV2ReceiptFor(v2_receipt, queued) : queued->getPayloadType() == PAYLOAD_TYPE_TXT_MSG && queued->getPayloadVer() == PAYLOAD_VER_1)) {
       MESH_DEBUG_PRINTLN("%s Mesh::cancelPendingFinalHopResend(): ACK heard, canceling oldest "
                          "final-hop resend (queued) %s", getLogDateTime(), queued->getHashHex());
       Packet* removed = _mgr->removeOutboundByIdx(i);
@@ -858,6 +1049,7 @@ void Mesh::sendFlood(Packet* packet, uint32_t delay_millis, uint8_t path_hash_si
     releasePacket(packet);   // the caller has handed the packet over, so return it to the pool
     return;
   }
+  path_hash_size = packet->getPayloadVer() == PAYLOAD_VER_2 ? mcv2::ID_SIZE : getFloodIdSize(packet, path_hash_size);
   if (path_hash_size == 0 || path_hash_size > 3) {
     MESH_DEBUG_PRINTLN("%s Mesh::sendFlood(): invalid path_hash_size", getLogDateTime());
     releasePacket(packet);
@@ -871,7 +1063,9 @@ void Mesh::sendFlood(Packet* packet, uint32_t delay_millis, uint8_t path_hash_si
   _tables->markSeen(packet); // mark this packet as already sent in case it is rebroadcast back to us
 
   uint8_t pri;
-  if (packet->getPayloadType() == PAYLOAD_TYPE_PATH) {
+  if (packet->getPayloadVer() == PAYLOAD_VER_2) {
+    pri = packet->getPayloadType() == mcv2::ADVERT ? 3 : 1;
+  } else if (packet->getPayloadType() == PAYLOAD_TYPE_PATH) {
     pri = 2;
   } else if (packet->getPayloadType() == PAYLOAD_TYPE_ADVERT) {
     pri = 3;   // de-prioritie these
@@ -887,6 +1081,7 @@ void Mesh::sendFlood(Packet* packet, uint16_t* transport_codes, uint32_t delay_m
     releasePacket(packet);   // the caller has handed the packet over, so return it to the pool
     return;
   }
+  path_hash_size = packet->getPayloadVer() == PAYLOAD_VER_2 ? mcv2::ID_SIZE : getFloodIdSize(packet, path_hash_size);
   if (path_hash_size == 0 || path_hash_size > 3) {
     MESH_DEBUG_PRINTLN("%s Mesh::sendFlood(): invalid path_hash_size", getLogDateTime());
     releasePacket(packet);
@@ -902,7 +1097,9 @@ void Mesh::sendFlood(Packet* packet, uint16_t* transport_codes, uint32_t delay_m
   _tables->markSeen(packet); // mark this packet as already sent in case it is rebroadcast back to us
 
   uint8_t pri;
-  if (packet->getPayloadType() == PAYLOAD_TYPE_PATH) {
+  if (packet->getPayloadVer() == PAYLOAD_VER_2) {
+    pri = packet->getPayloadType() == mcv2::ADVERT ? 3 : 1;
+  } else if (packet->getPayloadType() == PAYLOAD_TYPE_PATH) {
     pri = 2;
   } else if (packet->getPayloadType() == PAYLOAD_TYPE_ADVERT) {
     pri = 3;   // de-prioritie these

@@ -371,6 +371,41 @@ bool DataStore::saveV2States(DataStoreHost* host) {
   fs->remove(V2_STATE_FILE);          // not every file system replaces a file by renaming
   return fs->rename(V2_STATE_NEW, V2_STATE_FILE);
 }
+
+// Something of a fixed size, in the same careful way.  'version' changes when its layout does.
+bool DataStore::loadV2Blob(const char* name, uint16_t version, uint8_t* data, size_t len) {
+  FILESYSTEM* fs = _getContactsChannelsFS();
+  char new_name[24];
+  snprintf(new_name, sizeof(new_name), "%s.new", name);
+  File file = openRead(fs, fs->exists(name) ? name : new_name);
+  if (!file) return false;
+  uint16_t head[2] = {0, 0};
+  bool success = file.read((uint8_t *)head, sizeof(head)) == sizeof(head) && head[0] == version && head[1] == (uint16_t)len
+    && file.read(data, len) == (int)len;
+  file.close();
+  return success;
+}
+
+bool DataStore::saveV2Blob(const char* name, uint16_t version, const uint8_t* data, size_t len) {
+  FILESYSTEM* fs = _getContactsChannelsFS();
+  char new_name[24];
+  snprintf(new_name, sizeof(new_name), "%s.new", name);
+  File file = openWrite(fs, new_name);
+  if (!file) return false;
+  uint16_t head[2] = {version, (uint16_t)len};
+  bool success = file.write((uint8_t *)head, sizeof(head)) == sizeof(head) && file.write(data, len) == len;
+  file.close();
+  file = openRead(fs, new_name);
+  success = success && file && file.size() == sizeof(head) + len;
+  if (file) file.close();
+  if (!success) {
+    fs->remove(new_name);
+    return false;
+  }
+  if (fs->rename(new_name, name)) return true;
+  fs->remove(name);
+  return fs->rename(new_name, name);
+}
 #endif
 
 void DataStore::loadChannels(DataStoreHost* host) {

@@ -546,10 +546,15 @@ int MyMesh::handleRequest(ClientInfo *from, uint32_t sender_timestamp, uint8_t r
   return 0; // unknown command
 }
 
-mesh::Packet *MyMesh::createSelfAdvert() {
+mesh::Packet *MyMesh::createSelfAdvert(bool flood) {
   uint8_t app_data[MAX_ADVERT_DATA_SIZE];
   uint8_t app_data_len = _cli.buildAdvertData(ADV_TYPE_REPEATER, app_data);
 
+#ifdef V2_NATIVE
+  // While nearly all repeaters around are ready, one in four goes out as version 2, so that everybody can see whether that gets through
+  if (flood && !_prefs.v2_native_off && v2_area.state() != mcv2::Area::DORMANT
+    && (n_flood_adverts++ + self_id.pub_key[5]) % mcv2::NATIVE_ADVERT_EVERY == 0) return createNativeAdvert(self_id, app_data, app_data_len);
+#endif
   return createAdvert(self_id, app_data, app_data_len);
 }
 
@@ -723,9 +728,9 @@ uint32_t MyMesh::getRetransmitDelay(const mesh::Packet *packet) {
   if (packet->isRouteFlood() && packet->getPathHashCount() > 0 && !_prefs.manual_timing) {
     int turn = maps.getTurn(self_id, packet, uptimeSecs());
     if (turn >= 0) {
-      // One airtime for everybody who should go first, so that we hear them, and a random part in case of a tie
+      // Time for everybody who should go first, so that we hear them, and a random part in case of a tie
       uint32_t airtime = _radio->getEstAirtimeFor(packet->getRawLength());
-      uint32_t wait = airtime * turn + getRNG()->nextInt(0, airtime + 1);
+      uint32_t wait = airtime * turn / 2 + getRNG()->nextInt(0, airtime + 1) + mesh::weakCopyDelay(packet, getMargin(packet), airtime);
       return mesh::isUrgentFlood(packet) ? wait : mesh::stretchForLoad(wait, getChannelLoad());
     }
     t = _radio->getEstAirtimeFor(packet->getRawLength()) / 2;      // nothing to go by, so the usual random wait
@@ -766,12 +771,41 @@ bool MyMesh::isResendChannelActive() {
   return radio_driver.isReceivingPacket() || (margin >= RESEND_INTERFERENCE_MARGIN);
 }
 
+#ifdef V2_NATIVE
+#define V2_FIRST_DAY     20089      // 1 January 2025.  Without a battery, the clock starts at some earlier date
+#define V2_AREA_FILE     "/v2area"
+
+void MyMesh::loadV2Area() {
+#if defined(RP2040_PLATFORM)
+  File f = _fs->open(V2_AREA_FILE, "r");
+#else
+  File f = _fs->open(V2_AREA_FILE);
+#endif
+  if (!f) return;
+  if (f.size() != sizeof(v2_area) || f.read((uint8_t *)&v2_area, sizeof(v2_area)) != sizeof(v2_area)) v2_area.reset();
+  f.close();
+}
+
+// Once a day.  If power fails right now, a few weeks of counting are lost, and nothing else.
+void MyMesh::saveV2Area() {
+  _fs->remove(V2_AREA_FILE);
+  File f = openAppend(V2_AREA_FILE);
+  if (!f) return;
+  f.write((const uint8_t *)&v2_area, sizeof(v2_area));
+  f.close();
+}
+#endif
+
 mesh::DispatcherAction MyMesh::onRecvPacket(mesh::Packet* pkt) {
 #ifdef NEIGHBOUR_MAPS
   if (pkt->isRouteFlood()) maps.heardFlood(pkt, _prefs.sf, uptimeSecs());
 #endif
 #ifdef ADAPTIVE_RELAY
   if (pkt->isRouteFlood()) dependents.onFloodRecv(pkt, self_id, uptimeSecs());
+#endif
+#ifdef V2_NATIVE
+  uint32_t day = getRTCClock()->getCurrentTime() / 86400;
+  if (pkt->isRouteFlood() && day > V2_FIRST_DAY) v2_area.onFlood(pkt->path, pkt->getPathHashSize(), pkt->getPathHashCount(), day, self_id.pub_key);
 #endif
   if (pkt->getRouteType() == ROUTE_TYPE_TRANSPORT_FLOOD) {
     recv_pkt_region = region_map.findMatch(pkt, REGION_DENY_FLOOD);
@@ -869,6 +903,14 @@ static bool isShare(const mesh::Packet *packet) {
 void MyMesh::onAdvertRecv(mesh::Packet *packet, const mesh::Identity &id, uint32_t timestamp,
                           const uint8_t *app_data, size_t app_data_len) {
   mesh::Mesh::onAdvertRecv(packet, id, timestamp, app_data, app_data_len); // chain to super impl
+
+#ifdef V2_NATIVE
+  AdvertDataParser advert(app_data, app_data_len);
+  uint32_t day = getRTCClock()->getCurrentTime() / 86400;
+  if (advert.isValid() && advert.getType() == ADV_TYPE_REPEATER && day > V2_FIRST_DAY && !isShare(packet)) {
+    v2_area.onAdvert(id.pub_key, advert.getFeat1(), packet->getPayloadVer() == PAYLOAD_VER_2, packet->isRouteFlood() && packet->getPathHashCount() > 0, day);
+  }
+#endif
 
   // if this a zero hop advert (and not via 'Share'), add it to neighbours
   if (packet->getPathHashCount() == 0 && !isShare(packet)) {
@@ -1185,6 +1227,9 @@ void MyMesh::begin(FILESYSTEM *fs) {
   // load persisted prefs
   _cli.loadPrefs(_fs);
   acl.load(_fs, self_id);
+#ifdef V2_NATIVE
+  loadV2Area();
+#endif
   // TODO: key_store.begin();
   region_map.load(_fs);
 
@@ -1268,7 +1313,7 @@ bool MyMesh::formatFileSystem() {
 }
 
 void MyMesh::sendSelfAdvertisement(int delay_millis, bool flood) {
-  mesh::Packet *pkt = createSelfAdvert();
+  mesh::Packet *pkt = createSelfAdvert(flood);
   if (pkt) {
     if (flood) {
       sendFloodScoped(default_scope, pkt, delay_millis, _prefs.path_hash_mode + 1);
@@ -1547,6 +1592,17 @@ void MyMesh::handleCommand(uint32_t sender_timestamp, char *command, char *reply
       sendNodeDiscoverReq();
       strcpy(reply, "OK - Discover sent");
     }
+#ifdef V2_NATIVE
+  } else if (strcmp(command, "get v2.native") == 0) {
+    static const char* const names[] = {"dormant", "trial", "on"};
+    mcv2::Report r = v2_area.report();
+    sprintf(reply, "> %s, area %s, %d of %d repeaters ready, %d days towards a change, adverts in 28 days: %d v1, %d v2", _prefs.v2_native_off ? "off" : "on",
+      names[(int)v2_area.state()], r.repeaters_ready, r.repeaters_seen, v2_area.days(), r.plain_adverts, r.native_adverts);
+  } else if (strcmp(command, "set v2.native on") == 0 || strcmp(command, "set v2.native off") == 0) {
+    _prefs.v2_native_off = command[15] == 'f';
+    savePrefs();
+    strcpy(reply, "OK - counts from the next advert");
+#endif
 #ifdef NEIGHBOUR_MAPS
   } else if (strcmp(command, "get maps") == 0) {      // dB above the weakest signal: how we hear a neighbour, and how it hears us
     if (_prefs.maps_off) strcpy(reply, "> off"); else maps.format(reply, 150, uptimeSecs());
@@ -1574,7 +1630,7 @@ void MyMesh::loop() {
   mesh::Mesh::loop();
 
   if (next_flood_advert && millisHasNowPassed(next_flood_advert)) {
-    mesh::Packet *pkt = createSelfAdvert();
+    mesh::Packet *pkt = createSelfAdvert(true);
     uint32_t delay_millis = 0;
     if (pkt) sendFloodScoped(default_scope, pkt, delay_millis, _prefs.path_hash_mode + 1);
 
@@ -1586,6 +1642,11 @@ void MyMesh::loop() {
 
     updateAdvertTimer(); // schedule next local advert
   }
+
+#ifdef V2_NATIVE
+  uint32_t day = getRTCClock()->getCurrentTime() / 86400;
+  if (day > V2_FIRST_DAY && v2_area.poll(day)) saveV2Area();
+#endif
 
 #ifdef NEIGHBOUR_MAPS
   if (next_map == 0) {

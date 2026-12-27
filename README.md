@@ -1,4 +1,4 @@
-> **This branch is an experiment**, not a MeshCore release. It adds parts of a [proposed version 2 of the protocol](https://github.com/jasonkresch/meshcore-v2-proposal). See the [test guide](docs/v2_test_guide.md). For normal use, get MeshCore from [meshcore-dev/MeshCore](https://github.com/meshcore-dev/MeshCore).
+> **This branch is an experiment**, not a MeshCore release. It implements a [proposed version 2 of the protocol](https://github.com/jasonkresch/meshcore-v2-proposal). See the [test guide](docs/v2_test_guide.md). For normal use, get MeshCore from [meshcore-dev/MeshCore](https://github.com/meshcore-dev/MeshCore).
 
 ## About MeshCore
 

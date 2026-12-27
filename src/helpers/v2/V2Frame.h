@@ -30,16 +30,8 @@ const int OVERHEAD = HEAD_SIZE + TAG_SIZE;
 const int RECEIPT_SIZE = 8;
 const int MAX_TEXT = 166;                  // plaintext, including its first type byte. Fills version 1's largest payload (184 bytes)
 
-// Low half of the first plaintext byte: what follows it
-enum Content : uint8_t { TEXT = 0, TIMED_TEXT = 1, REQUEST = 2, RESPONSE = 3, ROUTES = 4, SIGNED_TEXT = 5 };
-
-// The first plaintext byte. 'back' is 0 for a first attempt; for a repeat, how many counters ago the first attempt was made.
-//
-// Every attempt needs a new counter. Repeaters recognise a packet by its tag, so one sealed again under the same counter would
-// be byte for byte the same, and every repeater that saw the first would drop it.
-inline uint8_t firstByte(Content content, uint8_t back = 0) { return back << 4 | content; }
-inline Content contentOf(uint8_t first_byte) { return (Content)(first_byte & 0x0F); }
-inline uint8_t attemptsBack(uint8_t first_byte) { return first_byte >> 4; }
+// The first plaintext byte: what follows it.  Its high half is reserved, and 0.
+enum Content : uint8_t { TEXT = 0, TIMED_TEXT = 1, REQUEST = 2, RESPONSE = 3, ROUTES = 4, SIGNED_TEXT = 5, RENEWAL = 6 };
 
 struct Keys {
   uint8_t mac[16];      // integrity tag

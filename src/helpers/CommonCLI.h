@@ -83,6 +83,7 @@ public:
   uint8_t relay_cancel = 0;     // for ADAPTIVE_RELAY, RELAY_CANCEL_*
   uint8_t maps_off = 0;         // for NEIGHBOUR_MAPS (boolean)
   uint8_t manual_timing = 0;    // for ADAPTIVE_RELAY (boolean): use txdelay and rxdelay
+  uint8_t v2_native_off = 0;    // for V2_NATIVE (boolean): take no part in sending version 2 as such
   uint8_t defaults_ver = 0;     // see CommonCLI::updateDefaults()
   uint8_t max_resend_attempts; // 0 = disabled, 1-3, default 2 (repeated sending)
   uint8_t cad_enabled = 0;      // hardware Channel Activity Detection before TX (boolean)
@@ -236,6 +237,7 @@ private:
       def("cancel", _parent->relay_cancel);
       def("maps_off", _parent->maps_off);
       def("manual", _parent->manual_timing);
+      def("v2_nat_off", _parent->v2_native_off);
     }
   public:
     RepeatPrefs(NodePrefs* parent) : _parent(parent) { }

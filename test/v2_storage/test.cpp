@@ -87,6 +87,25 @@ int main() {
   check(reported, "flash full, at any point: reported, old states kept");
   check(disk.disk.files.size() == 1, "and nothing left behind");
 
+  // Renewed keys: one block that must be the old or the new one
+  good = true;
+  cuts = 0;
+  for (bool done = false; !done; cuts++) {
+    fs::FS disk;
+    DataStore store(disk, rtc);
+    uint8_t before[500], after[500], found[500];
+    memset(before, 1, sizeof(before));
+    memset(after, 2, sizeof(after));
+    store.saveV2Blob("/v2keys", 1, before, sizeof(before));
+    disk.disk.steps_left = cuts;
+    done = store.saveV2Blob("/v2keys", 1, after, sizeof(after));
+    disk.disk.steps_left = 1 << 30;
+    bool any = store.loadV2Blob("/v2keys", 1, found, sizeof(found));
+    good = good && any && (!memcmp(found, after, sizeof(found)) || (!memcmp(found, before, sizeof(found)) && !done));
+    good = good && !store.loadV2Blob("/v2keys", 2, found, sizeof(found)) && !store.loadV2Blob("/v2keys", 1, found, 499);
+  }
+  check(good && cuts >= 5, "keys, power lost at any step: the old or the new ones, and never those of another layout");
+
   fs::FS empty;
   DataStore fresh(empty, rtc);
   Host none;

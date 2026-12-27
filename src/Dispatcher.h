@@ -322,6 +322,10 @@ protected:
    * \returns  false if there is none, then the packet is dropped
    */
   virtual bool findDetour(Packet* packet) { return false; }
+  /**
+   * \brief  Called before such a packet is dropped
+   */
+  virtual void onHopFailed(Packet* packet) { }
 
   /**
    * \brief  A relay is due, but another copy of it has been heard while it waited.

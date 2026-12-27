@@ -7,7 +7,7 @@
 
 namespace mcv2 {
 
-enum Kind : uint8_t { MESSAGE = 0, GROUP = 1, RECEIPT = 2, ROUTE = 3, BROKEN = 4, ADVERT = 5, HOP_RECEIPT = 6 };
+enum Kind : uint8_t { MESSAGE = 0, GROUP = 1, RECEIPT = 2, ROUTE = 3, BROKEN = 4, ADVERT = 5, HOP_RECEIPT = 6, LOCAL = 7 };
 
 const uint8_t VERSION_BITS = 1 << 6;       // header bits 6-7
 const uint8_t CARRIER_MARKER = 0xF2;       // proposed; to be agreed
