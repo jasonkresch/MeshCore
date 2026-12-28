@@ -227,11 +227,28 @@ mesh::Packet* BaseChatMesh::createV2Packet(ContactInfo& to, mcv2::Kind kind, boo
 
 bool BaseChatMesh::canGoNative(const ContactInfo& to, const uint8_t* path, uint8_t path_len) const {
 #ifdef V2_NATIVE
-  if (!isV2NativeAllowed() || (to.v2.caps & ADV_CAP_VERSION_MASK) < 2) return false;
-  return path_len == OUT_PATH_UNKNOWN ? v2_area.state() == mcv2::Area::ON : v2_area.isRouteReady(path, path_len);
+  return isV2NativeAllowed() && (to.v2.caps & ADV_CAP_VERSION_MASK) >= 2 && path_len != OUT_PATH_UNKNOWN && v2_repeaters.isRouteReady(path, path_len);
 #else
   return false;
 #endif
+}
+
+// See mcv2::FloodChoice.  It begins only when the contact has written to us, and with that told whether there are new repeaters around it.
+bool BaseChatMesh::shouldFloodNative(ContactInfo& to) {
+#ifdef V2_NATIVE
+  if (!isV2NativeAllowed() || (to.v2.caps & ADV_CAP_VERSION_MASK) < 2 || getV2Floods() == V2_FLOODS_CARRIED) return false;
+  if (getV2Floods() == V2_FLOODS_NATIVE) return true;
+  return to.v2.isUsed() && canV2FloodLeave() && to.v2.floods.next((to.v2.flags & V2_FLAG_NEW_AROUND) && isEveryHopRetried());
+#else
+  return false;
+#endif
+}
+
+void BaseChatMesh::judgeNativeFlood(ContactInfo& to, V2Pending& w, bool arrived) {
+  if (w.native_flood == 0 || (w.native_flood == 2 && !arrived)) return;
+  if (arrived) v2_stats.native_floods_ok++;
+  to.v2.floods.judge(!arrived ? 1 : w.native_flood == 2 ? -2 : -1);        // -2: we had given up on it too early
+  w.native_flood = arrived ? 0 : 2;
 }
 
 void BaseChatMesh::sendV2Direct(mesh::Packet* pkt, const uint8_t* path, uint8_t path_len, uint32_t delay_millis) {
@@ -260,7 +277,9 @@ int BaseChatMesh::sendV2Message(ContactInfo& to, uint32_t timestamp, uint8_t att
   expected_ack = 0;
   uint32_t airtime = 0;
   bool native = false;
-  if (!sendV2Attempt(to, timestamp, attempt == 0, flood, false, text, text_len, expected_ack, airtime, native)) return MSG_SEND_FAILED;
+  // Of the floods of one message, only the first may be native
+  uint8_t n = !flood ? 0 : attempt == 0 || isEveryHopRetried() ? floods : 2;
+  if (!sendV2Attempt(to, timestamp, attempt == 0, n, false, text, text_len, expected_ack, airtime, native)) return MSG_SEND_FAILED;
 
   // Kept for one more try, in case a repeater reports that the route is broken
   V2LastMessage& m = v2_last;
@@ -281,17 +300,20 @@ int BaseChatMesh::sendV2Message(ContactInfo& to, uint32_t timestamp, uint8_t att
   return flood ? MSG_SEND_SENT_FLOOD : MSG_SEND_SENT_DIRECT;
 }
 
-// 'ack' is what the app was told to expect, or 0 if this makes it.  With 'new_route', the contact should answer by the way this comes.
-bool BaseChatMesh::sendV2Attempt(ContactInfo& to, uint32_t timestamp, bool first_try, bool flood, bool new_route, const char* text, int text_len, uint32_t& ack, uint32_t& airtime, bool& native) {
+// 'flood': 0 = by the known route, 1 = the first flood of this message, 2 = a further one.  'ack' is what the app was told to expect, or 0
+// if this makes it.  With 'new_route', the contact should answer by the way this comes.
+bool BaseChatMesh::sendV2Attempt(ContactInfo& to, uint32_t timestamp, bool first_try, uint8_t flood, bool new_route, const char* text, int text_len, uint32_t& ack, uint32_t& airtime, bool& native) {
   uint32_t counter;
   if (!nextV2Counter(to, counter)) return false;
 
   uint8_t plain[mcv2::OFFER_SIZE + 5 + MAX_TEXT_LEN];
   uint8_t* p = &plain[mcv2::OFFER_SIZE];
-  p[0] = mcv2::TIMED_TEXT;
+  p[0] = mcv2::TIMED_TEXT | (isEveryHopRetried() ? mcv2::NEW_AROUND : 0);
   memcpy(&p[1], &timestamp, 4);
   memcpy(&p[5], text, text_len);
-  native = (first_try || new_route) && canGoNative(to, to.out_path, flood ? OUT_PATH_UNKNOWN : to.out_path_len);
+  // This contact has not answered to the last native flood, or we would not be here
+  for (V2Pending& w : v2_pending) if (w.ack && memcmp(w.contact, to.id.pub_key, sizeof(w.contact)) == 0) judgeNativeFlood(to, w, false);
+  native = flood ? flood == 1 && shouldFloodNative(to) : (first_try || new_route) && canGoNative(to, to.out_path, to.out_path_len);
   uint8_t epoch;
   mesh::Packet* pkt = createV2Packet(to, mcv2::MESSAGE, native, first_try, counter, plain, 5 + text_len, epoch);
   if (pkt == NULL) return false;
@@ -303,6 +325,8 @@ bool BaseChatMesh::sendV2Attempt(ContactInfo& to, uint32_t timestamp, bool first
   makeV2Receipt(secret, self_id.pub_key, to.id.pub_key, counter, receipt);
 
   V2Pending& w = v2_pending[v2_next_pending];
+  ContactInfo* old = w.ack && w.native_flood ? lookupContactByPubKey(w.contact, sizeof(w.contact)) : NULL;
+  if (old) judgeNativeFlood(*old, w, false);
   v2_next_pending = (v2_next_pending + 1) % 8;
   memcpy(w.contact, to.id.pub_key, sizeof(w.contact));
   w.counter = counter;
@@ -311,12 +335,14 @@ bool BaseChatMesh::sendV2Attempt(ContactInfo& to, uint32_t timestamp, bool first
   if (ack == 0) ack = 1;    // 0 means "none" to the app
   w.ack = ack;
   w.epoch = epoch;
+  w.native_flood = native && flood;
   mcv2::Kind kind;
   size_t len;
   const uint8_t* fixed = mesh::viewV2(pkt, kind, len);
   memcpy(w.tag, &fixed[len - mcv2::TAG_AT_END], 4);
   v2_stats.sent++;
   if (native) v2_stats.sent_native++;
+  if (w.native_flood) v2_stats.native_floods++;
   if (native && new_route) pkt->payload[0] = mcv2::ROUTE_CHANGED;
 
   airtime = _radio->getEstAirtimeFor(pkt->getRawLength());
@@ -346,10 +372,10 @@ void BaseChatMesh::onRouteBroken(const uint8_t* tag) {
     onContactPathUpdated(*to);
 
     if (m.ack != w.ack || memcmp(m.contact, w.contact, sizeof(m.contact)) != 0 || (flood && m.floods >= 2)) return;
-    if (flood) m.floods++;
+    uint8_t n = flood ? ++m.floods : 0;
     uint32_t ack = m.ack, airtime;
     bool native;
-    sendV2Attempt(*to, m.timestamp, false, flood, !flood, m.text, m.len, ack, airtime, native);
+    sendV2Attempt(*to, m.timestamp, false, n, !flood, m.text, m.len, ack, airtime, native);
     return;
   }
 }
@@ -375,7 +401,7 @@ void BaseChatMesh::sendV2Route(ContactInfo& to, V2Path route, V2Path backup, V2P
   uint8_t plain[mcv2::OFFER_SIZE + 1 + 1 + MAX_PATH_SIZE + 1 + V2_MAX_BACKUP + 4];
   uint8_t* p = &plain[mcv2::OFFER_SIZE];
   int len = 0;
-  p[len++] = mcv2::ROUTES;
+  p[len++] = mcv2::ROUTES | (isEveryHopRetried() ? mcv2::NEW_AROUND : 0);
   p[len++] = route.len;                                       // as in the packet header: size and number of the IDs
   if (route.len != OUT_PATH_UNKNOWN) len += mesh::Packet::writePath(&p[len], route.ids, route.len);
   bool has_backup = backup.len != OUT_PATH_UNKNOWN && (backup.len & 63) * ((backup.len >> 6) + 1) <= V2_MAX_BACKUP;
@@ -401,6 +427,7 @@ void BaseChatMesh::confirmV2(ContactInfo& from, V2Pending& w) {
   uint8_t ack[4];
   memcpy(ack, &w.ack, 4);
   uint32_t confirmed = w.ack;
+  judgeNativeFlood(from, w, true);
   for (V2Pending& each : v2_pending) if (each.ack == confirmed) each.ack = 0;     // all attempts at this message
   if (v2_last.ack == confirmed) v2_last.ack = 0;
   v2_stats.confirmed++;
@@ -475,7 +502,7 @@ void BaseChatMesh::sendV2Choice() {
 }
 
 bool BaseChatMesh::onV2Recv(mesh::Packet* packet, mcv2::Kind kind, const uint8_t* fixed, size_t len) {
-  if (!isV2Enabled()) return false;
+  if (!isV2Enabled() || kind == mcv2::ADVERT || kind > mcv2::LOCAL) return false;
   if ((kind == mcv2::BROKEN || kind == mcv2::LOCAL) && packet->getPayloadVer() != PAYLOAD_VER_2) return false;      // never inside version 1
   if (kind == mcv2::RECEIPT) return len == mcv2::RECEIPT_SIZE && onV2Receipt(packet, fixed);
   if (kind == mcv2::GROUP) {
@@ -560,7 +587,7 @@ void BaseChatMesh::onV2Opened(ContactInfo& from, mesh::Packet* packet, mcv2::Kin
   if (k && which == mcv2::Renewal::OTHER && k->renewal.has(mcv2::Renewal::COMPUTED)) useNextV2Keys(from, *k);
   if (k) k->renewal.onMessage();
 
-  if (text[0] == mcv2::RENEWAL && len > mcv2::OFFER_SIZE) {
+  if ((text[0] & 0x0F) == mcv2::RENEWAL && len > mcv2::OFFER_SIZE) {
     if (started_over) k->renewal.clear();
     if (!k || k->isFree()) k = addV2Keyring(from);
     for (int i = 0; k && i < 2; i++) {
@@ -591,7 +618,11 @@ void BaseChatMesh::onV2Opened(ContactInfo& from, mesh::Packet* packet, mcv2::Kin
   }
 
   bool is_native = packet->getPayloadVer() == PAYLOAD_VER_2;
-  uint8_t content = text[0];
+  uint8_t content = text[0] & 0x0F;
+  from.v2.flags = (from.v2.flags & ~V2_FLAG_NEW_AROUND) | (text[0] & mcv2::NEW_AROUND ? V2_FLAG_NEW_AROUND : 0);
+#ifdef V2_NATIVE
+  if (is_native && packet->isRouteFlood()) v2_repeaters.onNativeRoute(packet->path, packet->path_len, getRTCClock()->getCurrentTime() / 86400);
+#endif
   if (kind == mcv2::MESSAGE && (content == mcv2::TEXT || content == mcv2::TIMED_TEXT)) {
     int start = content == mcv2::TIMED_TEXT ? 5 : 1;
     if (len < start || !mesh::isValidUtf8TextAndPadding(&text[start], len - start)) {
@@ -658,7 +689,16 @@ void BaseChatMesh::onV2Opened(ContactInfo& from, mesh::Packet* packet, mcv2::Kin
     if (backup_len & 63) keepV2Backup(from, backup, backup_len);
     if (confirms != V2_CONFIRMS_NOTHING) {
       for (V2Pending& w : v2_pending) {
-        if (w.ack && w.counter == confirms && memcmp(w.contact, from.id.pub_key, sizeof(w.contact)) == 0) { confirmV2(from, w); break; }
+        if (w.ack == 0 || w.counter != confirms || memcmp(w.contact, from.id.pub_key, sizeof(w.contact)) != 0) continue;
+      #ifdef V2_NATIVE
+        if (w.native_flood && path_len != OUT_PATH_UNKNOWN) {
+          uint16_t day = getRTCClock()->getCurrentTime() / 86400;
+          v2_repeaters.onNativeRoute(from.out_path, from.out_path_len, day);
+          if (backup_len & 63) v2_repeaters.onNativeRoute(backup, backup_len, day);
+        }
+      #endif
+        confirmV2(from, w);
+        break;
       }
     }
     if (packet->isRouteFlood()) {     // tell it the way to us in return
@@ -814,14 +854,14 @@ void BaseChatMesh::loopV2() {
     if (k.renewal.has(mcv2::Renewal::UNSAVED)) onV2StateChanged();
   }
 #ifdef V2_NATIVE
-  if (now > V2_CLOCK_IS_SET && v2_area.poll(now / 86400)) saveV2Area();
+  if (now > V2_CLOCK_IS_SET && v2_repeaters.poll(now / 86400)) saveV2Repeaters();
 #endif
 }
 
 #ifdef V2_NATIVE
 mesh::DispatcherAction BaseChatMesh::onRecvPacket(mesh::Packet* pkt) {
   uint32_t now = getRTCClock()->getCurrentTime();
-  if (pkt->isRouteFlood() && now > V2_CLOCK_IS_SET) v2_area.onFlood(pkt->path, pkt->getPathHashSize(), pkt->getPathHashCount(), now / 86400, self_id.pub_key);
+  if (pkt->isRouteFlood() && now > V2_CLOCK_IS_SET) v2_repeaters.onFlood(pkt->path, pkt->getPathHashSize(), pkt->getPathHashCount(), now / 86400, self_id.pub_key);
   return Mesh::onRecvPacket(pkt);
 }
 #endif

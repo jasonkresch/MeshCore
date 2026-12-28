@@ -152,11 +152,7 @@ void BaseChatMesh::onAdvertRecv(mesh::Packet* packet, const mesh::Identity& id, 
   }
 
 #if defined(ENABLE_V2) && defined(V2_NATIVE)
-  bool is_native = packet->getPayloadVer() == PAYLOAD_VER_2;
-  uint32_t day = getRTCClock()->getCurrentTime() / 86400;
-  if (parser.getType() == ADV_TYPE_REPEATER && day > V2_CLOCK_IS_SET / 86400) {
-    v2_area.onAdvert(id.pub_key, parser.getFeat1(), is_native, packet->isRouteFlood() && packet->getPathHashCount() > 0, day);
-  }
+  if (parser.getType() == ADV_TYPE_REPEATER) v2_repeaters.onAdvert(id.pub_key, parser.getFeat1());
 #endif
 
   ContactInfo* from = NULL;
@@ -181,18 +177,6 @@ void BaseChatMesh::onAdvertRecv(mesh::Packet* packet, const mesh::Identity& id, 
     plen = packet->writeTo(temp_buf);
     packet->header = save;
   }
-#if defined(ENABLE_V2) && defined(V2_NATIVE)
-  if (is_native) {      // keep it as version 1, which everybody can read.  Both sign the same content
-    const uint8_t* fixed = &packet->payload[1];
-    int signed_len = PUB_KEY_SIZE + 4 + app_data_len;
-    plen = 0;
-    temp_buf[plen++] = PAYLOAD_TYPE_ADVERT << PH_TYPE_SHIFT | ROUTE_TYPE_FLOOD;
-    temp_buf[plen++] = 0;    // no path
-    memcpy(&temp_buf[plen], fixed, PUB_KEY_SIZE + 4); plen += PUB_KEY_SIZE + 4;
-    memcpy(&temp_buf[plen], &fixed[signed_len], SIGNATURE_SIZE); plen += SIGNATURE_SIZE;
-    memcpy(&temp_buf[plen], app_data, app_data_len); plen += app_data_len;
-  }
-#endif
 
   if (from && from->type == ADV_TYPE_NONE) {   // already in contacts, but from a temporary ANON_REQ ?
     memset(from, 0, sizeof(*from));  // clear the anon/temp slot

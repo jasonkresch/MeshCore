@@ -137,7 +137,7 @@ struct Node : Edges, BaseChatMesh {
     return !mayLeaveOutRelays() || !maps.isEverybodyCovered(relay, uptimeSecs()) || (relay->getPathHashCount() == 1 && Dependents::isRollCall(relay));
   }
   void onRelayLeftOut(mesh::Packet*) override { left_out++; }
-  uint32_t getSecondWait(const mesh::Packet* relay) override { return mayLeaveOutRelays() ? getRetransmitDelay(relay) : 0; }
+  uint32_t getSecondWait(const mesh::Packet* relay) override { return mayLeaveOutRelays() && maps.isTakingTurns(uptimeSecs()) ? getRetransmitDelay(relay) : 0; }
   uint32_t getRetransmitDelay(const mesh::Packet* p) override {
     int turn = in_turn && p->getPathHashCount() > 0 ? maps.getTurn(self_id, p, uptimeSecs()) : -1;
     if (turn < 0) return getRNG()->nextInt(0, 6) * 200;
@@ -157,10 +157,10 @@ struct Node : Edges, BaseChatMesh {
     if (pkt) sendZeroHop(pkt);
     return pkt;
   }
-  static bool isReadyForNative(const uint8_t* pub_key, const void* area) { return ((const mcv2::AreaWatch *)area)->isReady(pub_key); }
+  static bool isReadyForNative(const uint8_t* pub_key, const void* table) { return ((const mcv2::RepeaterTable *)table)->isReady(pub_key); }
   bool findDetour(mesh::Packet* packet) override {
     bool is_newer = packet->getPayloadVer() != PAYLOAD_VER_1;
-    if (!maps.findDetour(self_id, packet, uptimeSecs(), is_newer ? isReadyForNative : NULL, &v2_area)) return false;
+    if (!maps.findDetour(self_id, packet, uptimeSecs(), is_newer ? isReadyForNative : NULL, &v2_repeaters)) return false;
     detours++;
     return true;
   }
@@ -210,13 +210,17 @@ struct Node : Edges, BaseChatMesh {
   }
   void onV2Notice(const ContactInfo& c, const char* text) override { event("notice", std::string(c.name) + " " + text); }
   using BaseChatMesh::getV2Epoch;
-  using BaseChatMesh::v2_area;
+  using BaseChatMesh::v2_repeaters;
   using BaseChatMesh::v2_keyrings;
   bool native_ok = false;
-  int adverts = 0;
+  V2Floods v2_floods = V2_FLOODS_AUTO;
+  bool new_around = true;
   void sendFloodScoped(const ContactInfo&, mesh::Packet* pkt, uint32_t delay) override { sendFlood(pkt, delay, id_size); }
   void sendFloodScoped(const mesh::GroupChannel&, mesh::Packet* pkt, uint32_t delay) override { sendFlood(pkt, delay, id_size); }
   bool isV2NativeAllowed() const override { return native_ok; }
+  V2Floods getV2Floods() const override { return v2_floods; }
+  void setV2Floods(int f) { v2_floods = (V2Floods)f; }
+  bool isEveryHopRetried() const override { return new_around; }
   bool saveV2States() override {
     if (!flash_ok) return false;
     flash.clear();
@@ -269,14 +273,13 @@ API int node_detours(Node* n) { return n->detours; }
 API void node_format_maps(Node* n, char* dest) { n->maps.format(dest, 250, n->uptimeSecs()); }
 #endif
 #ifdef ENABLE_V2
-API void node_repeater_flood(Node* n, const char* name) {       // as in examples/simple_repeater: one in four as version 2 during a trial
+API void node_repeater_flood(Node* n, const char* name) {
   uint8_t data[MAX_ADVERT_DATA_SIZE];
   AdvertDataBuilder builder(ADV_TYPE_REPEATER, name);
   builder.setFeat1(n->native_ok ? ADV_CAPABILITIES | ADV_CAP_V2_NATIVE_OK : ADV_CAPABILITIES & ~ADV_CAP_V2_NATIVE_OK);
   if (n->self_id.pub_key[0] & 1) builder.setFeat2(AdvertAntenna::aboveSea(250) | AdvertAntenna::encodeGain(6));      // some state their antenna
   uint8_t len = builder.encodeTo(data);
-  bool native = n->native_ok && n->v2_area.state() != mcv2::Area::DORMANT && (n->adverts++ + n->self_id.pub_key[5]) % mcv2::NATIVE_ADVERT_EVERY == 0;
-  n->sendFlood(native ? n->createNativeAdvert(n->self_id, data, len) : n->createAdvert(n->self_id, data, len), (uint32_t)0, n->id_size);
+  n->sendFlood(n->createAdvert(n->self_id, data, len), (uint32_t)0, n->id_size);
 }
 #else
 API void node_repeater_flood(Node* n, const char* name) {
@@ -359,7 +362,19 @@ API void node_secret(Node* n, const uint8_t* key, uint8_t* dest) {
   memcpy(dest, long_term, 32);
   for (V2Keyring& k : n->v2_keyrings) if (!k.isFree() && memcmp(k.contact, key, 8) == 0) memcpy(dest, k.renewal.present(long_term), 32);
 }
-API void node_set_native(Node* n, int allowed, int area) { n->native_ok = allowed; n->v2_area.force((mcv2::Area)area); }
+// 'floods' as in V2Floods: 0 = whatever works, 1 = inside version 1, 2 = native
+API void node_set_native(Node* n, int allowed, int floods) { n->native_ok = allowed; n->setV2Floods(floods); }
+API void node_set_new_around(Node* n, int on) { n->new_around = on; }
+API int node_flood_level(Node* n, const uint8_t* key) { return n->find(key)->v2.floods.level(); }
+// A later kind of version 2 packet, which nobody here knows
+API void node_send_unknown(Node* n) {
+  mesh::Packet* pkt = n->obtainNewPacket();
+  pkt->header = PAYLOAD_VER_2 << PH_VER_SHIFT | 10 << PH_TYPE_SHIFT;
+  pkt->payload_len = 40;
+  for (int i = 0; i < 40; i++) pkt->payload[i] = i;
+  pkt->payload[0] = 0;
+  n->sendFlood(pkt, (uint32_t)0, 2);
+}
 API void node_no_detours(Node* n) { n->max_detours = 0; }
 API void node_set_id_size(Node* n, int size) { n->id_size = size; }
 API int node_path_ids(Node* n, const uint8_t* key, uint8_t* dest) {
@@ -388,8 +403,6 @@ API int node_forge_group(Node* n, const uint8_t* as, const char* text) {
   n->sendFlood(pkt);
   return 1;
 }
-API void node_area_report(Node* n, int* dest) { mcv2::Report r = n->v2_area.report(); memcpy(dest, &r, sizeof(r)); }
-API int node_area(Node* n) { return (int)n->v2_area.state(); }
 API int node_flash_size(Node* n) { return n->flash.size() * sizeof(V2SavedState); }
 API void node_read_flash(Node* n, uint8_t* dest) { for (auto& f : n->flash) { memcpy(dest, &f.second, sizeof(V2SavedState)); dest += sizeof(V2SavedState); } }
 API void node_write_flash(Node* n, const uint8_t* src, int len) {

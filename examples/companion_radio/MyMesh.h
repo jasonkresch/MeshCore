@@ -11,7 +11,7 @@
 #endif
 
 #ifndef FIRMWARE_VERSION
-#define FIRMWARE_VERSION "v1.19.0-v2test4"
+#define FIRMWARE_VERSION "v1.19.0-v2test5"
 #endif
 
 #if defined(NRF52_PLATFORM) || defined(STM32_PLATFORM)
@@ -185,6 +185,9 @@ protected:
 #endif
 #ifdef ADAPTIVE_RETRY
   bool isEveryHopRetried() const override { return census.areMostRepeatersNew(uptimeSecs()); }
+#ifdef ENABLE_V2
+  bool canV2FloodLeave() const override { return census.count(uptimeSecs()) == 0 || census.countNew(uptimeSecs()) > 0; }
+#endif
 #endif
 
 #ifdef ENABLE_V2
@@ -198,7 +201,8 @@ protected:
   void onV2Notice(const ContactInfo& contact, const char* text) override;
 #ifdef V2_NATIVE
   bool isV2NativeAllowed() const override { return !_prefs.v2_native_off; }
-  void saveV2Area() override { _store->saveV2Blob("/v2area", 1, (const uint8_t *)&v2_area, sizeof(v2_area)); }
+  void saveV2Repeaters() override { _store->saveV2Blob("/v2reps", 1, (const uint8_t *)&v2_repeaters, sizeof(v2_repeaters)); }
+  V2Floods getV2Floods() const override { return (V2Floods)(_prefs.v2_floods % 3); }
   int getMargin(const mesh::Packet* packet) const override { return (int)(packet->getSNR() + 2.5f*(_prefs.sf - 4)); }
 #endif
 #endif

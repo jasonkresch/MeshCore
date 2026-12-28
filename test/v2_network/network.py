@@ -88,9 +88,9 @@ class Node:
         return [(m.split(" ", 3)[0], m.split(" ", 3)[1], m.split(" ", 3)[3]) for m in self.take("msg")]
 
     def stats(self):
-        s = (C.c_uint32 * 10)()
+        s = (C.c_uint32 * 12)()
         self.fw.node_stats(self.h, s)
-        return dict(zip(("sent", "confirmed", "received", "repeats", "refused_v1", "unreadable", "sent_native", "renewals", "started_over", "routes_broken"), s))
+        return dict(zip(("sent", "confirmed", "received", "repeats", "refused_v1", "unreadable", "sent_native", "native_floods", "native_floods_ok", "renewals", "started_over", "routes_broken"), s))
 
 
 class World:
@@ -541,6 +541,15 @@ def main():
     w.get_acquainted(r)
     got, order = talk(w, a, *p)
     check(got == [60, 60] and all("relay0" in o for o in order), "are not forgotten", got)
+    check(sum(o[0] == "relay0" for o in order) < 35, "and with two old ones out of five, nobody waits for a turn", sum(o[0] == "relay0" for o in order))
+
+    print("a repeater of the last release in the middle, whom all others hear")
+    w, a, r = town(old_ones=(1,))
+    p = with_people(w, r[1], r[4], r[5])
+    w.get_acquainted(r)
+    got, order = talk(w, a, *p)
+    check(got == [60, 60, 60], "everybody hears everything", got)
+    check(sum(n.fw.node_left_out(n.h) for n in r if n.fw is new) > 40, "relays are left out nevertheless, as the maps show how well it hears the others", sum(n.fw.node_left_out(n.h) for n in r if n.fw is new))
 
     print("one that nobody has ever heard an advert of")
     w, a, r = town(outer=old)
@@ -733,15 +742,16 @@ def main():
     check(b.texts() == [] and b.take("notice") == [], "recordings from all epochs are ignored, without a false alarm")
 
     print("native version 2")
-    def native_world(n_relays=4, ready=lambda i: True, area=2, fw=lambda i: new):
+    AUTO, CARRIED, NATIVE = 0, 1, 2         # the first flood of a message
+    def native_world(n_relays=4, ready=lambda i: True, floods=NATIVE, fw=lambda i: new):
         w = World()
         a, b = Node(w, new, "alice", 1), Node(w, new, "bob", 2)
         r = [Node(w, fw(i), "relay%d" % i, 100 + i, relay=True) for i in range(n_relays)]
         w.add(a, b, *r)
-        for n in (a, b): n.fw.node_set_native(n.h, 1, area)
+        for n in (a, b): n.fw.node_set_native(n.h, 1, floods)
         for i, n in enumerate(r):
             if n.fw is new:
-                n.fw.node_set_native(n.h, int(ready(i)), area)
+                n.fw.node_set_native(n.h, int(ready(i)), 0)
                 n.fw.node_set_relaying(n.h, 0, 1)       # leaving out relays has tests of its own, above
         return w, a, b, r
     def natives(w, kind=None): return [(s, f) for _, s, f in w.air if f[0] >> 6 == 1 and kind in (None, f[0] >> 2 & 15)]
@@ -776,14 +786,14 @@ def main():
 
     print("  one frame in seven lost")
     results = []
-    for area in (0, 2):
-        w, a, b, r = native_world(area=area)
+    for floods in (CARRIED, NATIVE):
+        w, a, b, r = native_world(floods=floods)
         w.chain(a, *r, b); meet(w, a, b, r)
         w.drop = lambda s, r, f: random.random() < 1 / 7
         confirmed = sum(deliver(w, a, b, "n%d" % i) for i in range(100))
         w.drop = lambda s, r, f: False; w.settle()
         shown = [t for _, _, t in b.texts()]
-        check(len(shown) == len(set(shown)) and confirmed <= len(shown), "%s: shown once, %d of 100 arrive, %d confirmed" % ("native" if area else "inside version 1", len(shown), confirmed))
+        check(len(shown) == len(set(shown)) and confirmed <= len(shown), "%s: shown once, %d of 100 arrive, %d confirmed" % ("native" if floods == NATIVE else "inside version 1", len(shown), confirmed))
         check(no_counter_used_twice(w), "no counter used twice")
         results.append(confirmed)
     check(results[1] >= results[0] - 8 and results[1] >= 91, "native does as well", results)
@@ -841,9 +851,9 @@ def main():
     check(len(natives(w, 7)) == 3 and not any(f[0] & 3 == 1 and s in ("alice", "relay0", "relay1") for _, s, f in w.air), "that begins where they were last seen", len(natives(w, 7)))
     check(len(a.path_to(b)) == 20, "and alice knows the new route", a.path_to(b))
 
-    print("  routes, one by one, before the area is ready")
+    print("  routes, one by one, with floods inside version 1")
     for ready, native in ((lambda i: True, True), (lambda i: i != 1, False)):
-        w, a, b, r = native_world(3, ready, area=0)
+        w, a, b, r = native_world(3, ready, floods=CARRIED)
         w.chain(a, *r, b)
         w.two_byte_ids(a, b)
         meet(w, a, b, r)
@@ -851,28 +861,63 @@ def main():
         check(natives(w, 0) == [], "the first message floods inside version 1")
         w.air.clear(); res, ack = a.send(b, "again"); w.settle()
         check([t for _, _, t in b.texts()] == ["again"] and ack in a.log and (natives(w, 0) != []) == native, "every repeater ready: %s, so native: %s" % (native, native))
-    w, a, b, r = native_world(3, area=0, fw=lambda i: old if i == 1 else new)
+    w, a, b, r = native_world(3, floods=CARRIED, fw=lambda i: old if i == 1 else new)
     w.chain(a, *r, b); w.two_byte_ids(a, b); meet(w, a, b, r)
     a.send(b, "hello"); w.settle(); a.send(b, "again"); w.settle()
     check([t for _, _, t in b.texts()] == ["hello", "again"] and natives(w, 0) == [], "one of the last release on the way: inside version 1")
 
-    print("  how an area switches over")
-    w, a, b, r = native_world(6, area=0)
-    w.chain(a, *r, b)
-    for i in range(0, 6): w.chain(a, r[i])
-    states = []
-    for day in range(70):
-        for i, n in enumerate(r):
-            n.fw.node_repeater_flood(n.h, n.name.encode()); w.run(6000)
-        w.skip(86400); w.run(700000, step=5000)
-        states.append(b.fw.node_area(b.h))
-    check(states[:6] == [0] * 6 and 1 in states and states[-1] == 2 and states == sorted(states), "trial after a week, on after native adverts have arrived for weeks", (states.index(1) if 1 in states else None, states.index(2) if 2 in states else None))
-    w.drop = lambda s, x, f: f[0] >> 6 == 1        # they stop getting through
-    for day in range(45):
-        for n in r: n.fw.node_repeater_flood(n.h, n.name.encode()); w.run(6000)
-        w.skip(86400); w.run(700000, step=5000)
-        states.append(b.fw.node_area(b.h))
-    check(states[-1] == 1, "and back to the trial when they no longer do", states[70:])
+    print("  which floods are native: the receipts decide")
+    w, a, b, r = native_world(3, floods=AUTO)
+    w.chain(a, *r, b); meet(w, a, b, r)
+    def flood(w, a, b, text, tries=2):          # how the first flood went, and whether the message arrived
+        a.fw.node_forget_path(a.h, b.key); w.air.clear()
+        ok = deliver(w, a, b, text, tries=tries)
+        return natives(w, 0) != [], ok and [t for _, _, t in b.texts()] == [text]
+    check(flood(w, a, b, "first") == (False, True), "the first one to a contact is carried")
+    got = [flood(w, a, b, "n%d" % i) for i in range(10)]
+    check(got == [(True, True)] * 10, "after that they are native, as there are new repeaters at both ends", got)
+    check(a.fw.node_flood_level(a.h, b.key) == 0, "every one of them")
+    w.drop = lambda s, x, f: f[0] >> 6 == 1        # they no longer get through
+    got = [flood(w, a, b, "o%d" % i) for i in range(60)]
+    check(all(ok for _, ok in got), "if they stop getting through, the second attempt arrives")
+    check(sum(n for n, _ in got) in (6, 7) and a.fw.node_flood_level(a.h, b.key) == 5, "and fewer and fewer are native", [i for i, (n, _) in enumerate(got) if n])
+    a.fw.node_lazy_save(a.h); a.restart(); a.fw.node_set_native(a.h, 1, AUTO)
+    check(a.fw.node_flood_level(a.h, b.key) == 5, "which is still known after a restart")
+    w.drop = lambda s, x, f: False
+    got = [flood(w, a, b, "p%d" % i) for i in range(70)]
+    check(all(ok for _, ok in got) and [n for n, _ in got[-5:]] == [True] * 5, "until they do again", [i for i, (n, _) in enumerate(got) if n][:8])
+    for mode, native in ((CARRIED, False), (NATIVE, True)):
+        for n in (a, b): n.fw.node_set_native(n.h, 1, mode)
+        got = [flood(w, a, b, "m%d%d" % (mode, i)) for i in range(5)]
+        check(got == [(native, True)] * 5, "set to version %d: always" % (1 + native), got)
+
+    print("  few new repeaters at one end")
+    w, a, b, r = native_world(3, floods=AUTO, fw=lambda i: old if i == 2 else new)
+    b.fw.node_set_new_around(b.h, 0)
+    w.chain(a, *r, b); meet(w, a, b, r)
+    got = [flood(w, a, b, "q%d" % i) for i in range(30)]
+    check(all(ok for _, ok in got) and [i for i, (n, _) in enumerate(got) if n][:1] == [8] and sum(n for n, _ in got) <= 2, "seven carried ones go first, and few are native", [i for i, (n, _) in enumerate(got) if n])
+
+    print("  a receipt that comes after the next attempt")
+    w, a, b, r = native_world(1, floods=AUTO)
+    w.chain(a, *r, b); meet(w, a, b, r)
+    flood(w, a, b, "hello"); flood(w, a, b, "hello again")
+    a.fw.node_forget_path(a.h, b.key)
+    held = []
+    w.drop = lambda s, x, f: x is a and s is r[0] and f[0] >> 6 == 1 and (f[0] >> 2 & 15) in (2, 3) and not held.append(f)
+    res, ack = a.send(b, "slow"); w.run(8000)
+    w.drop = lambda s, x, f: False
+    late = held[-1]
+    res, ack2 = a.send(b, "another"); level = a.fw.node_flood_level(a.h, b.key)
+    w.inject(a, late); w.settle()
+    check(level == 1 and a.fw.node_flood_level(a.h, b.key) == 0 and ack in a.log, "counts after all", (level, a.fw.node_flood_level(a.h, b.key)))
+
+    print("  a kind of packet that nobody here knows")
+    w, a, b, r = native_world(3)
+    w.chain(a, *r, b); meet(w, a, b, r)
+    w.air.clear(); a.fw.node_send_unknown(a.h); w.settle()
+    check([s for s, _ in natives(w, 10)] == ["alice", "relay0", "relay1", "relay2"], "is passed on once by every repeater", [s for s, _ in natives(w, 10)])
+    check(b.texts() == [] and b.stats()["unreadable"] == 0, "and ignored by people")
 
     print("secure groups")
     key = b"fedcba9876543210"
@@ -906,7 +951,7 @@ def main():
             a.fw.node_send_group_data(a.h, b"some data"); w.settle()
             check(b.take("data") == ([] if name.startswith(b"v2s") else ["some data"]), "group data", None)
 
-    print("  in an area that has switched over")
+    print("  where private messages are native")
     w, a, b, r = native_world(3)
     w.chain(a, *r, b); meet(w, a, b, r)
     for n in (a, b): n.fw.node_add_channel(n.h, 0, key, b"v2:family")
@@ -916,20 +961,20 @@ def main():
 
     print("behind an old repeater that nobody on this side knows about")
     for border in (old, oldest):
-        for area in (1, 2):
-            print("  a repeater with %s, and %s" % (border.name, "a trial on this side" if area == 1 else "native version 2 switched on"))
+        for floods in (AUTO, CARRIED, NATIVE):
+            print("  a repeater with %s, and floods %s" % (border.name, ("as learnt", "inside version 1", "native")[floods]))
             w = World()
             a, near, b = Node(w, new, "alice", 1), Node(w, new, "carol", 2), Node(w, new, "bob", 3)
             r = [Node(w, f, "relay%d" % i, 100 + i, relay=True) for i, f in enumerate((new, new, border))]
             w.add(a, near, b, *r)
             w.chain(a, r[0], r[1], r[2], b); w.chain(r[1], near)
-            for n in (a, near, b, r[0], r[1]): n.fw.node_set_native(n.h, 1, area)
+            for n in (a, near, b, r[0], r[1]): n.fw.node_set_native(n.h, 1, floods)
             for n in r[:2]: n.fw.node_set_relaying(n.h, 0, 1)
             w.get_acquainted(r[:2])
             for n in r[:2]: n.fw.node_repeater_flood(n.h, n.name.encode()); w.run(6000)
             for n in (a, near, b): n.advert(); w.settle()
             w.skip(8 * 86400); w.settle()           # what came with bob's advert is forgotten
-            for n in (a, near, b): n.fw.node_set_native(n.h, 1, area); n.fw.node_add_channel(n.h, 0, key, b"v2:family")
+            for n in (a, near, b): n.fw.node_set_native(n.h, 1, floods); n.fw.node_add_channel(n.h, 0, key, b"v2:family")
             w.air.clear()
             for i in range(5): a.fw.node_send_group(a.h, b"alice", b"g%d" % i); w.run(9000)
             want = ["alice: g%d" % i for i in range(5)]
@@ -937,7 +982,7 @@ def main():
             check(natives(w, 1) == [] and {p[1] >> 6 for p in (body(f) for _, _, f in w.air) if p[0] == 6} == {0}, "inside version 1, with IDs of 1 byte")
             w.air.clear()
             check(deliver(w, a, b, "private", tries=2) and [t for _, _, t in b.texts()] == ["private"], "a private message arrives by the second attempt")
-            check((natives(w, 0) != []) == (area == 2), "the first was %s" % ("native" if area == 2 else "inside version 1"))
+            check((natives(w, 0) != []) == (floods == NATIVE), "the first was %s" % ("native" if floods == NATIVE else "inside version 1"))
             check(deliver(w, b, a, "and back", tries=2) and [t for _, _, t in a.texts()] == ["and back"], "and so does the answer")
 
     print("\n%s" % ("%d FAILED" % failures if failures else "all passed"))

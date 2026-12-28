@@ -64,6 +64,7 @@ public:
 #ifdef ENABLE_V2
   uint8_t v2_disabled = 0;    // send and read private messages in version 1 only
   uint8_t v2_native_off = 0;  // always carry version 2 inside version 1
+  uint8_t v2_floods = 0;      // first flood of a message: 0 = whatever works, 1 = carried inside version 1, 2 = as version 2
 #endif
 #ifdef TELL_HOME_REPEATER
   uint8_t home_repeater_off = 0;     // do not tell the best repeater that we depend on it
@@ -253,6 +254,7 @@ private:
 #ifdef ENABLE_V2
       def("v2_off", _parent->v2_disabled);
       def("v2_nat_off", _parent->v2_native_off);
+      def("v2_floods", _parent->v2_floods);
 #endif
 #ifdef TELL_HOME_REPEATER
       def("home_off", _parent->home_repeater_off);

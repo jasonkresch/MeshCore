@@ -245,10 +245,26 @@ bool NeighbourMaps::isEverybodyCovered(const mesh::Packet* relay, uint32_t now) 
     bool has_map = isCurrent(e, now);
     if (!isThere(e, now) || !hearsUs(e, has_map)) continue;
     if (e.key_len >= 2 && isSender(relay, e.pub_key)) continue;       // has it already
-    if (!has_map) return false;           // no telling what this one has heard
+    uint32_t missed = mayBeSender(relay, e.pub_key) ? (1 << 16) * (100 - TRUST_IN_1_BYTE) / 100 : 1 << 16;
+    if (!has_map) {
+      // An older one.  How well it hears the senders is known only from their maps, and only if it is in there.
+      for (int k = 0; k < _num && e.key_len >= 2; k++) {
+        const Entry& sender = _entries[k];
+        bool is_sender = isCurrent(sender, now) && isSender(relay, sender.pub_key);
+        if (!is_sender && !(isCurrent(sender, now) && mayBeSender(relay, sender.pub_key))) continue;
+        for (int l = 0; l < sender.num_links; l++) {
+          const Link& link = sender.links[l];
+          if (!sameId(link.id, e.pub_key)) continue;
+          uint32_t loss = lossAt(link.out != NOT_REPORTED ? link.out : link.in - ONE_WAY_ALLOWANCE);
+          missed = missed * (is_sender ? loss : 256 - (256 - loss) * TRUST_IN_1_BYTE / 100) / 256;
+          break;
+        }
+      }
+      if (missed > (1 << 16) * MAX_OLD_MISSED / 100) return false;
+      continue;
+    }
 
     // The fewer links it has, the less it can be left to chance: 5% for each, up to 50%
-    uint32_t missed = mayBeSender(relay, e.pub_key) ? (1 << 16) * (100 - TRUST_IN_1_BYTE) / 100 : 1 << 16;
     uint32_t limit = (e.num_links < 10 ? e.num_links : 10) * (1 << 16) / 20;
     for (int k = 0; k < e.num_links && missed > limit; k++) {
       uint32_t loss = 256;
@@ -270,11 +286,19 @@ bool NeighbourMaps::isReached(const Entry& from, const uint8_t* id) {
   return false;
 }
 
+bool NeighbourMaps::isTakingTurns(uint32_t now) const {
+  int n = 0, with_map = 0;
+  for (int i = 0; i < _num; i++) {
+    if (!isThere(_entries[i], now) || _entries[i].in_x16 < 16) continue;
+    n++;
+    if (isCurrent(_entries[i], now)) with_map++;
+  }
+  return with_map > 0 && with_map * 100 >= n * TURNS_FROM;
+}
+
 int NeighbourMaps::getTurn(const mesh::Identity& self, const mesh::Packet* relay, uint32_t now) const {
-  int with_map;
-  count(now, with_map);
   // The last one in the path is ourselves.  Without another, the packet came straight from a person.
-  if (with_map == 0 || (relay->getPathHashCount() > 1 && !relay->_from_known)) return -1;
+  if (!isTakingTurns(now) || (relay->getPathHashCount() > 1 && !relay->_from_known)) return -1;
 
   const Entry* from = NULL;      // who sent the first copy.  Without its map, assume that everybody has heard it, and that it reaches nobody else
   for (int i = 0; relay->_from_known && i < _num && !from; i++) {

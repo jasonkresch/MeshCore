@@ -92,6 +92,7 @@ public:
   bool areMostRepeatersNew(uint32_t now) const;
 
   int count(uint32_t now) const;
+  int countNew(uint32_t now) const;      // of those, the ones that send maps
 
 private:
   static const uint32_t VALID_SECS = 24*60*60;

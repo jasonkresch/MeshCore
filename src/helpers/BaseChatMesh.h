@@ -9,7 +9,6 @@
 
 #include "ContactInfo.h"
 #ifdef V2_NATIVE
-  #include <helpers/v2/V2Area.h>
 #endif
 
 #define MAX_SEARCH_RESULTS   24
@@ -93,6 +92,7 @@ class BaseChatMesh : public mesh::Mesh {
     uint8_t epoch;            // of the keys that it was sealed with
     uint8_t receipt_tag[4];   // what the receipt must have
     uint8_t tag[4];           // start of the packet's tag, by which repeaters report a broken route
+    uint8_t native_flood;     // 0 = it was none, 1 = waiting for an answer, 2 = taken for lost
     uint32_t counter;
     uint32_t ack;             // what the app was told to expect.  0 = free, or confirmed
   } v2_pending[8] = {};
@@ -130,7 +130,9 @@ class BaseChatMesh : public mesh::Mesh {
   mesh::Packet* createV2Packet(ContactInfo& to, mcv2::Kind kind, bool as_native, bool first_try, uint32_t counter, uint8_t* plain, size_t len, uint8_t& epoch);
   void sendV2Direct(mesh::Packet* pkt, const uint8_t* path, uint8_t path_len, uint32_t delay_millis);
   int  sendV2Message(ContactInfo& to, uint32_t timestamp, uint8_t attempt, const char* text, uint32_t& expected_ack, uint32_t& est_timeout);
-  bool sendV2Attempt(ContactInfo& to, uint32_t timestamp, bool first_try, bool flood, bool new_route, const char* text, int text_len, uint32_t& ack, uint32_t& airtime, bool& native);
+  bool shouldFloodNative(ContactInfo& to);
+  void judgeNativeFlood(ContactInfo& to, V2Pending& w, bool arrived);
+  bool sendV2Attempt(ContactInfo& to, uint32_t timestamp, bool first_try, uint8_t flood, bool new_route, const char* text, int text_len, uint32_t& ack, uint32_t& airtime, bool& native);
   void sendV2Receipt(const ContactInfo& to, const uint8_t* receipt, bool as_native, const uint8_t* path, uint8_t path_len);
   V2Path reverseV2Path(const uint8_t* ids, uint8_t len);
   void sendV2Route(ContactInfo& to, V2Path route, V2Path backup, V2Path back, uint32_t confirms, bool as_native, uint32_t delay_millis);
@@ -225,7 +227,7 @@ protected:
   virtual void sendFloodScoped(const ContactInfo& recipient, mesh::Packet* pkt, uint32_t delay_millis=0);
   virtual void sendFloodScoped(const mesh::GroupChannel& channel, mesh::Packet* pkt, uint32_t delay_millis=0);
 
-#ifdef ADAPTIVE_RETRY
+#if defined(ADAPTIVE_RETRY) || defined(ENABLE_V2)
   /**
    * \returns  true if most repeaters around us repeat what gets lost on the way.  Only then does it help to wait longer before trying
    *           again, and to look for another route early.
@@ -289,9 +291,21 @@ protected:
   void onV2FloodCopy(const mesh::Packet* packet, const uint8_t* tag, uint8_t cost) override;
 
 #ifdef V2_NATIVE
-  mcv2::AreaWatch v2_area;
+  mcv2::RepeaterTable v2_repeaters;
   virtual bool isV2NativeAllowed() const { return true; }
-  virtual void saveV2Area() { }       // once a day
+  virtual void saveV2Repeaters() { }       // once a day
+
+  /**
+   * \brief  How to send the first flood of a message to a contact that knows version 2.  A native flood brings back a better route, and a
+   *         second one, but older repeaters do not pass it on.  Any further flood is carried inside version 1.
+   */
+  enum V2Floods : uint8_t { V2_FLOODS_AUTO, V2_FLOODS_CARRIED, V2_FLOODS_NATIVE };
+  virtual V2Floods getV2Floods() const { return V2_FLOODS_AUTO; }
+
+  /**
+   * \returns  false if this node hears repeaters, but none that passes on version 2
+   */
+  virtual bool canV2FloodLeave() const { return true; }
   mesh::DispatcherAction onRecvPacket(mesh::Packet* pkt) override;
   void onRouteBroken(const uint8_t* tag) override;
 #else

@@ -2188,7 +2188,7 @@ void MyMesh::loadV2Keys() {
     v2_group_floor = v2_group_highest > 60 ? v2_group_highest - 60 : 0;      // anything older may have been shown before
   }
 #ifdef V2_NATIVE
-  if (!_store->loadV2Blob("/v2area", 1, (uint8_t *)&v2_area, sizeof(v2_area))) v2_area.reset();
+  if (!_store->loadV2Blob("/v2reps", 1, (uint8_t *)&v2_repeaters, sizeof(v2_repeaters))) v2_repeaters.reset();
 #endif
 }
 
@@ -2229,10 +2229,9 @@ bool MyMesh::handleV2Command(const char* command, char* reply) {
   }
 #ifdef V2_NATIVE
   if (strcmp(command, "get v2.native") == 0) {
-    static const char* const names[] = {"dormant", "trial", "on"};
-    mcv2::Report r = v2_area.report();
-    sprintf(reply, "> %s, area %s, %d of %d repeaters ready, %d days towards a change, adverts in 28 days: %d v1, %d v2, broken routes %lu", isV2NativeAllowed() ? "on" : "off",
-      names[(int)v2_area.state()], r.repeaters_ready, r.repeaters_seen, v2_area.days(), r.plain_adverts, r.native_adverts, (unsigned long)v2_stats.routes_broken);
+    int ready, n = v2_repeaters.count(ready);
+    sprintf(reply, "> %s, %d of %d repeaters in the past week are ready, native floods %lu, confirmed %lu, broken routes %lu", isV2NativeAllowed() ? "on" : "off", ready, n,
+      (unsigned long)v2_stats.native_floods, (unsigned long)v2_stats.native_floods_ok, (unsigned long)v2_stats.routes_broken);
     return true;
   }
   if (strcmp(command, "set v2.native on") == 0 || strcmp(command, "set v2.native off") == 0) {
@@ -2241,11 +2240,20 @@ bool MyMesh::handleV2Command(const char* command, char* reply) {
     strcpy(reply, "OK - now send an advert");
     return true;
   }
-  if (memcmp(command, "v2.area ", 8) == 0) {       // for tests: 0 = dormant, 1 = trial, 2 = on
-    int a = command[8] - '0';
-    if (a < 0 || a > 2) { strcpy(reply, "Error, must be: 0, 1 or 2"); return true; }
-    v2_area.force((mcv2::Area)a);
-    strcpy(reply, "OK - until the next change");
+  static const char* const floods[] = {"auto", "v1", "v2"};       // as in V2Floods
+  if (strcmp(command, "get v2.flood") == 0) {
+    sprintf(reply, "> %s", floods[getV2Floods()]);
+    return true;
+  }
+  if (memcmp(command, "set v2.flood ", 13) == 0) {
+    for (int i = 0; i < 3; i++) {
+      if (strcmp(&command[13], floods[i]) != 0) continue;
+      _prefs.v2_floods = i;
+      savePrefs();
+      strcpy(reply, "OK");
+      return true;
+    }
+    strcpy(reply, "Error, must be: auto, v1 or v2");
     return true;
   }
 #endif
@@ -2263,6 +2271,9 @@ bool MyMesh::handleV2Command(const char* command, char* reply) {
       const V2State& s = contact->v2;
       sprintf(reply, "> %s: next message in %s, advert says %04X, has written v2: %s, keys renewed: %d times, sent up to %lu, received up to %lu", contact->name,
         usesV2(*contact) ? "v2" : "v1", s.caps, s.isUsed() ? "yes" : "no", getV2Epoch(*contact), (unsigned long)s.sent.next(), (unsigned long)s.window.highest());
+    #ifdef V2_NATIVE
+      if (s.floods.isKnown()) sprintf(&reply[strlen(reply)], ", native floods: 1 in %d", 1 << s.floods.level());
+    #endif
     }
     return true;
   }

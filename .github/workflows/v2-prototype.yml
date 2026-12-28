@@ -74,7 +74,7 @@ jobs:
 
       - name: Build
         env:
-          FIRMWARE_VERSION: v1.19.0-v2test4
+          FIRMWARE_VERSION: v1.19.0-v2test5
           PLATFORMIO_BUILD_FLAGS: -fstack-usage ${{ matrix.flags }}
         run: |
           mkdir -p out

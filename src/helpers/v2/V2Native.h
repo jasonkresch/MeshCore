@@ -33,7 +33,7 @@ struct Native {
     kind = (Kind)type;
     flood = is_flood;
     hops = payload;
-    if (len < 1 || type > LOCAL) return false;
+    if (len < 1) return false;
     hops_len = !flood ? 1 + ID_SIZE * passed() : kind == LOCAL ? 2 : 1;
     if (passed() > MAX_HOPS || len <= hops_len) return false;
     fixed = payload + hops_len;
@@ -43,10 +43,9 @@ struct Native {
       case LOCAL: return flood && fixed_len > 16;
       case RECEIPT: return fixed_len == 8;
       case BROKEN: return !flood && fixed_len == BROKEN_SIZE;
-      case ADVERT: return flood && fixed_len > 32 + 4 + 64;
       case HOP_RECEIPT: return !flood && fixed_len == HOP_RECEIPT_SIZE;
+      default: return fixed_len >= TAG_AT_END;       // something newer.  Pass it on, so that not every repeater has to be updated for it
     }
-    return false;
   }
   uint8_t cost() const { return hops[0]; }                          // flood
   int passed() const { return flood ? 0 : hops[0] & 0x3F; }         // along a route
