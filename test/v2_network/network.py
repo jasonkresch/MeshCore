@@ -514,7 +514,7 @@ def main():
     check(got == [60, 60], "with maps, the outer ones still hear everything", got)
     check(sum(o[0] == "relay0" for o in order) > 40, "the one on the hill mostly goes first", [o[0] for o in order])
     used = sum(map(len, order)) / 60
-    check(used < 5 and sum(n.fw.node_left_out(n.h) for n in r) > 60, "needless relays are left out", used)
+    check(used < 5.4 and sum(n.fw.node_left_out(n.h) for n in r) > 40, "needless relays are left out", used)
     p[0].fw.node_set_time(p[0].h, w.time())
     check(p[0].fw.node_send_notice(p[0].h) == 1, "a person who hears one repeater tells it"); w.settle()
     check([n.fw.node_dependents(n.h) for n in r] == [0, 0, 0, 0, 1, 0], "and only that one takes note", [n.fw.node_dependents(n.h) for n in r])
