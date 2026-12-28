@@ -122,6 +122,13 @@ public:
   }
 
   Area state() const { return area_.state(); }
+
+  // For group messages, which have no receipts: is the area on, and not one of its repeaters unable to pass on version 2?  A single one
+  // could cut off somebody who hears no other.
+  bool isSafeForGroups() const {
+    for (const Repeater& e : repeaters_) if (isSeen(e) && (!(e.flags & READY) || (e.flags & AMBIGUOUS))) return false;
+    return state() == Area::ON;
+  }
   int days() const { return area_.days(); }
   void force(Area a) { area_.force(a); }
   void reset() { memset((void *)this, 0, sizeof(*this)); }
