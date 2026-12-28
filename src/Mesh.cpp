@@ -30,11 +30,6 @@ uint8_t Mesh::getExtraAckTransmitCount() const {
 uint32_t Mesh::getCADFailRetryDelay() const {
   return _rng->nextInt(1, 4)*120;
 }
-#ifdef CHANNEL_BACKOFF
-uint32_t Mesh::getChannelBusyDelay(uint8_t tries) {
-  return _rng->nextInt(20, 270 << (tries < 2 ? tries : 2));     // up to a quarter, half, and then a whole second
-}
-#endif
 
 int Mesh::searchPeersByHash(const uint8_t* hash) {
   return 0;  // not found

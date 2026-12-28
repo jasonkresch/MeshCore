@@ -222,7 +222,6 @@ class Dispatcher {
   // kept in the width of millis(), so that it survives the wrap of the clock.
   uint32_t cad_busy_start;
   Packet* cad_busy_pkt;
-  uint8_t cad_tries;
   unsigned long radio_nonrx_start;
   unsigned long next_floor_calib_time, next_agc_reset_time;
   bool  prev_isrecv_mode;
@@ -250,7 +249,7 @@ class Dispatcher {
   void processRecvPacket(Packet* pkt);
   void updateTxBudget();
   void expireAgedOutbound();
-  void clearCadBusy() { cad_busy_start = 0; cad_busy_pkt = NULL; cad_tries = 0; }
+  void clearCadBusy() { cad_busy_start = 0; cad_busy_pkt = NULL; }
   void addChannelLoad(uint32_t air_time);
 
 protected:
@@ -304,10 +303,6 @@ protected:
   virtual float getAirtimeBudgetFactor() const;
   virtual int calcRxDelay(float score, uint32_t air_time) const;
   virtual uint32_t getCADFailRetryDelay() const;
-  /**
-   * \param  tries  how often the channel was busy already for this packet
-   */
-  virtual uint32_t getChannelBusyDelay(uint8_t tries) { return getCADFailRetryDelay(); }
   virtual uint32_t getCADFailMaxDuration() const;
   virtual int getInterferenceThreshold() const { return 0; }    // disabled by default
   virtual bool getCADEnabled() const { return false; }    // hardware CAD disabled by default
