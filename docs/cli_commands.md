@@ -1228,6 +1228,22 @@ Covers serial NMEA receivers (`MicroNMEALocationProvider`).
 
 ---
 
+#### View or change the height and gain of the antenna
+**Usage:**
+- `get antenna`
+- `set antenna.height <metres>`
+- `set antenna.gain <dBi|off>`
+
+**Parameters:**
+- `metres`: height of the antenna above the ground, `0` = not stated
+- `dBi`: gain of the antenna, rounded down to 0, 2, 3, 5, 6, 8 or 10
+
+**Default:** not stated. If the node shares its GPS position (`gps advert share`), its altitude is sent as long as the name does not have to be shortened for it.
+
+**Note:** Sent in adverts, so that maps can work out which places and repeaters it can see. The height above the ground is the better value for a fixed node, because altitudes from GPS are often wrong by 10 m or more.
+
+---
+
 #### Set this node's location based on the GPS coordinates
 **Usage:** 
 - `gps setloc`

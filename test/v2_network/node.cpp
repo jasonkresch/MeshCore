@@ -253,6 +253,7 @@ API void node_repeater_advert(Node* n, const char* name) {
   AdvertDataBuilder builder(ADV_TYPE_REPEATER, name);
 #ifdef ENABLE_V2
   builder.setFeat1(n->native_ok ? ADV_CAPABILITIES | ADV_CAP_V2_NATIVE_OK : ADV_CAPABILITIES & ~ADV_CAP_V2_NATIVE_OK);
+  if (n->self_id.pub_key[0] & 1) builder.setFeat2(AdvertAntenna::aboveSea(250) | AdvertAntenna::encodeGain(6));      // some state their antenna
 #endif
   uint8_t len = builder.encodeTo(data);
   n->sendZeroHop(n->createAdvert(n->self_id, data, len));
@@ -272,6 +273,7 @@ API void node_repeater_flood(Node* n, const char* name) {       // as in example
   uint8_t data[MAX_ADVERT_DATA_SIZE];
   AdvertDataBuilder builder(ADV_TYPE_REPEATER, name);
   builder.setFeat1(n->native_ok ? ADV_CAPABILITIES | ADV_CAP_V2_NATIVE_OK : ADV_CAPABILITIES & ~ADV_CAP_V2_NATIVE_OK);
+  if (n->self_id.pub_key[0] & 1) builder.setFeat2(AdvertAntenna::aboveSea(250) | AdvertAntenna::encodeGain(6));      // some state their antenna
   uint8_t len = builder.encodeTo(data);
   bool native = n->native_ok && n->v2_area.state() != mcv2::Area::DORMANT && (n->adverts++ + n->self_id.pub_key[5]) % mcv2::NATIVE_ADVERT_EVERY == 0;
   n->sendFlood(native ? n->createNativeAdvert(n->self_id, data, len) : n->createAdvert(n->self_id, data, len), (uint32_t)0, n->id_size);
