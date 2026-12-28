@@ -78,10 +78,6 @@ uint32_t Dispatcher::getCADFailRetryDelay() const {
   return 200;
 }
 uint32_t Dispatcher::getCADFailMaxDuration() const {
-#ifdef CHANNEL_BACKOFF
-  // Sending on top of whoever is talking helps nobody.  But a threshold for noise can make the channel look busy forever.
-  if (getInterferenceThreshold() == 0) return 30000;
-#endif
   return 4000;   // 4 seconds
 }
 
@@ -384,8 +380,7 @@ void Dispatcher::checkSend() {
         uint32_t pos = pending->getPathHashCount() % 3;
         next_tx_time = futureMillis((pos + 1) * 120);
       } else {
-        next_tx_time = futureMillis(getChannelBusyDelay(cad_tries));
-        if (cad_tries < 255) cad_tries++;
+        next_tx_time = futureMillis(getCADFailRetryDelay());
       }
       return;
     }

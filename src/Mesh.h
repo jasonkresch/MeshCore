@@ -50,9 +50,6 @@ protected:
 
   virtual uint32_t getCADFailRetryDelay() const override;
   virtual uint8_t getFloodIdSize(const Packet* packet, uint8_t wanted) const { return wanted; }     // bytes for each repeater in the path
-#ifdef CHANNEL_BACKOFF
-  virtual uint32_t getChannelBusyDelay(uint8_t tries) override;
-#endif
 
   /**
    * \brief  Decide what to do with received packet, ie. discard, forward, or hold

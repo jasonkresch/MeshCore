@@ -204,7 +204,7 @@ void DataStore::loadPrefs(NodePrefs& prefs) {
       //_fs->remove("/new_prefs"); // remove old
     }
   }
-#ifdef CHANNEL_BACKOFF
+#ifdef CHANNEL_SENSING
   if (prefs.defaults_ver < 1) {        // once after an update, and then as the owner sets it
     prefs.cad_enabled = 1;
     prefs.defaults_ver = 1;
