@@ -854,6 +854,13 @@ def main():
     w.air.clear()
     for i in range(10): a.fw.node_send_group(a.h, b"alice", b"g%d" % i); w.run(9000)
     check(b.take("group") == ["alice: g%d" % i for i in range(10)] and len(natives(w, 1)) >= 40 and not carriers(w), "they travel as version 2", len(natives(w, 1)))
+    w, a, b, r = native_world(3, lambda i: i != 1)
+    w.chain(a, *r, b); meet(w, a, b, r)
+    b.advert(); w.settle()
+    for n in (a, b): n.fw.node_add_channel(n.h, 0, key, b"v2:family")
+    w.air.clear()
+    for i in range(10): a.fw.node_send_group(a.h, b"alice", b"g%d" % i); w.run(9000)
+    check(b.take("group") == ["alice: g%d" % i for i in range(10)] and not natives(w, 1), "but inside version 1 as long as a single repeater is not ready", len(natives(w, 1)))
 
     print("\n%s" % ("%d FAILED" % failures if failures else "all passed"))
     return failures > 0

@@ -715,7 +715,7 @@ bool BaseChatMesh::sendV2Group(int idx, uint8_t content, const uint8_t* head, si
   if (is_signed) mcv2::GroupSignature::sign(self_id, getV2Hint(idx), counter, plain, start + head_len + len);
   uint8_t* dest;
 #ifdef V2_NATIVE
-  bool native = isV2NativeAllowed() && v2_area.state() == mcv2::Area::ON;
+  bool native = isV2NativeAllowed() && v2_area.isSafeForGroups();
 #else
   bool native = false;
 #endif
