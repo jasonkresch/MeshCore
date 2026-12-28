@@ -13,7 +13,7 @@
 
 #define ADV_LATLON_MASK       0x10
 #define ADV_FEAT1_MASK        0x20   // ADV_CAP_* bits
-#define ADV_FEAT2_MASK        0x40   // FUTURE
+#define ADV_FEAT2_MASK        0x40   // antenna, see AdvertAntenna
 #define ADV_NAME_MASK         0x80
 
 // feature 1: what this node can do.  Sent only if ADV_CAPABILITIES is not zero.
@@ -24,6 +24,34 @@
 #ifndef ADV_CAPABILITIES
   #define ADV_CAPABILITIES     0
 #endif
+
+/**
+ * \brief  Feature 2: how high the antenna is, and its gain.  With this and a terrain map, others can work out whom it can see.
+ *
+ *  Bits 0-11 are the height, 0 = not stated.  If bit 15 is not set, it is in metres above the ground, as the owner has entered it.  If it
+ *  is set, it comes from GPS: above sea level, in steps of 2 m from -500 m.  Bits 12-14 are the gain, as an index into GAINS.
+ */
+struct AdvertAntenna {
+  static const uint16_t HEIGHT_MASK = 0x0FFF, ABOVE_SEA = 0x8000;
+  static const int GAIN_SHIFT = 12, SEA_STEP = 2, SEA_MIN = -500;
+  static int gainOf(int index) { static const int8_t GAINS[] = {-1, 0, 2, 3, 5, 6, 8, 10}; return GAINS[index & 7]; }     // dBi.  -1 = not stated, 10 = or more
+
+  static uint16_t encodeGain(int dbi) {       // the highest that is not more than this
+    int i = 7;
+    while (i > 1 && gainOf(i) > dbi) i--;
+    return i << GAIN_SHIFT;
+  }
+  static uint16_t aboveGround(int metres) { return metres < 0 ? 0 : metres > HEIGHT_MASK ? HEIGHT_MASK : metres; }
+  static uint16_t aboveSea(int metres) {
+    int steps = (metres - SEA_MIN) / SEA_STEP;
+    return ABOVE_SEA | (steps < 1 ? 1 : steps > HEIGHT_MASK ? HEIGHT_MASK : steps);
+  }
+
+  static bool hasHeight(uint16_t f) { return (f & HEIGHT_MASK) != 0; }
+  static bool isAboveSea(uint16_t f) { return (f & ABOVE_SEA) != 0; }
+  static int getHeight(uint16_t f) { return isAboveSea(f) ? (f & HEIGHT_MASK) * SEA_STEP + SEA_MIN : f & HEIGHT_MASK; }
+  static int getGain(uint16_t f) { return gainOf(f >> GAIN_SHIFT); }
+};
 
 class AdvertDataBuilder {
   uint8_t _type;

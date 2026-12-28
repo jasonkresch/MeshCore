@@ -184,8 +184,23 @@ void CommonCLI::savePrefs() {
   _prefs->clearDirty();
 }
 
-static uint8_t encodeAdvert(AdvertDataBuilder& builder, const NodePrefs* prefs, uint8_t* app_data) {
+// 'altitude' is that of the GPS, or 0
+static uint8_t encodeAdvert(AdvertDataBuilder& builder, const NodePrefs* prefs, uint8_t* app_data, double altitude = 0) {
   if (prefs->v2_native_off) builder.setFeat1(ADV_CAPABILITIES & ~ADV_CAP_V2_NATIVE_OK);
+#ifdef ADVERT_ANTENNA
+  uint16_t antenna = prefs->antenna_gain < 0 ? 0 : AdvertAntenna::encodeGain(prefs->antenna_gain);
+  if (prefs->antenna_height) {
+    antenna |= AdvertAntenna::aboveGround(prefs->antenna_height);
+  } else if (altitude != 0) {
+    antenna |= AdvertAntenna::aboveSea((int)altitude);
+  }
+  builder.setFeat2(antenna);
+  uint8_t len = builder.encodeTo(app_data);
+  if (prefs->antenna_height || prefs->antenna_gain >= 0) return len;
+  AdvertDataParser parser(app_data, len);
+  if (strcmp(parser.getName(), prefs->node_name) == 0) return len;
+  builder.setFeat2(0);      // nobody has asked for the altitude, so it must not shorten the name
+#endif
   return builder.encodeTo(app_data);
 }
 
@@ -196,7 +211,7 @@ uint8_t CommonCLI::buildAdvertData(uint8_t node_type, uint8_t* app_data) {
   } else if (_prefs->advert_loc_policy == ADVERT_LOC_SHARE && (_sensors->node_lat != 0 || _sensors->node_lon != 0)) {
     // No GPS fix yet (or no GPS in this build) leaves 0,0: fall back to the configured position.
     AdvertDataBuilder builder(node_type, _prefs->node_name, _sensors->node_lat, _sensors->node_lon);
-    return encodeAdvert(builder, _prefs, app_data);
+    return encodeAdvert(builder, _prefs, app_data, _sensors->node_altitude);
   } else {
     AdvertDataBuilder builder(node_type, _prefs->node_name, _prefs->node_lat, _prefs->node_lon);
     return encodeAdvert(builder, _prefs, app_data);
@@ -585,6 +600,22 @@ void CommonCLI::handleSetCmd(uint32_t sender_timestamp, char* command, char* rep
     savePrefs();
     _callbacks->onNodeConfigChanged();
     strcpy(reply, "OK");
+#ifdef ADVERT_ANTENNA
+  } else if (memcmp(config, "antenna.height ", 15) == 0) {
+    int m = atoi(&config[15]);
+    if (m < 0 || m > AdvertAntenna::HEIGHT_MASK) {
+      strcpy(reply, "Error, metres above the ground, 0 = not stated");
+    } else {
+      _prefs->antenna_height = m;
+      savePrefs();
+      strcpy(reply, "OK");
+    }
+  } else if (memcmp(config, "antenna.gain ", 13) == 0) {
+    int gain = atoi(&config[13]);
+    _prefs->antenna_gain = memcmp(&config[13], "off", 3) == 0 || gain < 0 ? -1 : gain > 30 ? 30 : gain;
+    savePrefs();
+    strcpy(reply, "OK");
+#endif
   } else if (memcmp(config, "flood.max.unscoped ", 19) == 0) {
     uint8_t m = atoi(&config[19]);
     if (m <= 64) {
@@ -799,6 +830,16 @@ void CommonCLI::handleGetCmd(uint32_t sender_timestamp, char* command, char* rep
     sprintf(reply, "> %s", StrHelper::ftoa(_prefs->node_lat));
   } else if (memcmp(config, "lon", 3) == 0) {
     sprintf(reply, "> %s", StrHelper::ftoa(_prefs->node_lon));
+#ifdef ADVERT_ANTENNA
+  } else if (memcmp(config, "antenna", 7) == 0) {
+    uint8_t data[MAX_ADVERT_DATA_SIZE];
+    AdvertDataParser parser(data, buildAdvertData(ADV_TYPE_REPEATER, data));
+    uint16_t f = parser.getFeat2();
+    int len = AdvertAntenna::hasHeight(f) ? sprintf(reply, "> %d m above %s", AdvertAntenna::getHeight(f), AdvertAntenna::isAboveSea(f) ? "sea level (GPS)" : "the ground")
+      : sprintf(reply, "> height not stated");
+    int gain = AdvertAntenna::getGain(f);
+    if (gain < 0) strcpy(&reply[len], ", gain not stated"); else sprintf(&reply[len], ", %d dBi%s", gain, gain == 10 ? " or more" : "");
+#endif
   } else if (memcmp(config, "flood.max.advert", 16) == 0) {
     sprintf(reply, "> %d", (uint32_t)_prefs->flood_max_advert);
   } else if (memcmp(config, "flood.max.unscoped", 18) == 0) {

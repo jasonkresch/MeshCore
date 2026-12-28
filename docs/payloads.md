@@ -54,7 +54,7 @@ Appdata Flags
 | `0x04` | is sensor      | advert is for a sensor server         |
 | `0x10` | has location   | appdata contains lat/long information |
 | `0x20` | has feature 1  | appdata contains capability bits, see below |
-| `0x40` | has feature 2  | Reserved for future use.              |
+| `0x40` | has feature 2  | appdata contains the antenna, see below |
 | `0x80` | has name       | appdata contains a node name          |
 
 Capability bits (feature 1). Sent only by nodes that have something to state. Older firmware reads past them.
@@ -66,6 +66,14 @@ Capability bits (feature 1). Sent only by nodes that have something to state. Ol
 | `0x0020` | reads version 2 packets carried inside version 1        |
 | `0x0040` | owner allows version 2 packets to be sent as such       |
 | others   | reserved, zero                                          |
+
+Antenna (feature 2). Sent if the owner has entered it, or if the node shares its GPS position. Older firmware reads past it.
+
+| Bits     | Description                                             |
+|----------|---------------------------------------------------------|
+| `0x0FFF` | height, 0 = not stated                                  |
+| `0x7000` | gain: 0 = not stated, 1 to 7 = 0, 2, 3, 5, 6, 8 dBi, 10 dBi or more |
+| `0x8000` | 0: height in metres above the ground, entered by the owner. 1: altitude above sea level from GPS, in steps of 2 m from -500 m |
 
 ## Acknowledgement
 

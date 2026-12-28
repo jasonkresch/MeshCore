@@ -14,6 +14,7 @@ What it adds to MeshCore 1.19 (`dev` of 26 December 2026):
 | Detours around a silent repeater | repeater | a message still arrives when a repeater on its way is switched off |
 | Taking turns, and leaving out relays that nobody needs | repeater | `get relay.cancel` counts them, but not in the first 15 hours |
 | Home repeater: whoever hears few repeaters tells the best one, and that one never stays silent | companion, room server, sensor | `get home.repeater` |
+| Height and gain of the antenna in adverts, for maps | repeater, room server, sensor | `get antenna`. Enter them with `set antenna.height 12` and `set antenna.gain 5`. With a GPS and `gps advert share`, the altitude is sent by itself |
 | Channel sensing (`cad`) is on | all | switched on once at the first start, and then as you set it |
 | Private messages in version 2 | companion | `[v2]` beside the sender's name on the screen, once both sides have this firmware |
 | Fresh keys now and then | companion | nothing. `get v2 <name>` shows how often |
@@ -127,6 +128,7 @@ And a repeater, in a serial terminal or by remote management:
 | `set relay.timing manual` | use `txdelay` and `rxdelay` again |
 | `set maps off` | send no maps. Then it relays everything, and takes no detours |
 | `get detours` | how often it went around a silent repeater |
+| `get antenna` | the height and gain that its adverts state |
 | `get v2.native`, `set v2.native off` | as for companions |
 
 In the answer to `get v2`, `repeats` counts further attempts at a message that had already arrived, which were shown only once. `v1 refused` counts version 1 messages in the name of a contact that uses version 2; it should stay 0 except in test 6, or after somebody removed a contact and added it again. `unreadable` counts messages that seemed to be for this radio, but open with none of its keys. If it says `SELF-TEST FAILED`, the encryption gave a wrong result at start and version 2 stays off: please report that. `stack` is the least memory that was ever left to the main program. Please report it if it drops below 500.

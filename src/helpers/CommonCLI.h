@@ -73,6 +73,8 @@ public:
   int32_t gps_first_fix = -1; // first-fix timeout in seconds, 0 = no limit, -1 = build default
   uint8_t gps_guard = 1;    // GPS_GUARD on/off
   uint8_t advert_loc_policy = 0;
+  uint16_t antenna_height = 0;    // metres above the ground, 0 = not stated
+  int8_t antenna_gain = -1;       // dBi, -1 = not stated
   uint32_t discovery_mod_timestamp = 0;
   float adc_multiplier = 0;
   char owner_info[120];
@@ -270,6 +272,8 @@ protected:
     def("f_adv_int", flood_advert_interval);
     def("lat", node_lat);
     def("lon", node_lon);
+    def("ant_height", antenna_height);
+    def("ant_gain", antenna_gain);
     def("max_resend", max_resend_attempts);  // repeated sending (feature)
     def("radio", radio);
     def("bridge", bridge);
