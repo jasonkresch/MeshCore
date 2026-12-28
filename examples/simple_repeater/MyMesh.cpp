@@ -129,8 +129,20 @@ void MyMesh::sendNeighbourMap() {
   if (pkt) sendZeroHop(pkt);
 }
 
+#ifdef V2_NATIVE
+static bool isReadyForNative(const uint8_t* pub_key, const void* area) { return ((const mcv2::AreaWatch *)area)->isReady(pub_key); }
+#endif
+
 bool MyMesh::findDetour(mesh::Packet* packet) {
-  if (!maps.findDetour(self_id, packet, uptimeSecs())) return false;
+  if (packet->getPayloadVer() != PAYLOAD_VER_1) {      // an older repeater would drop it
+#ifdef V2_NATIVE
+    if (!maps.findDetour(self_id, packet, uptimeSecs(), isReadyForNative, &v2_area)) return false;
+#else
+    return false;
+#endif
+  } else if (!maps.findDetour(self_id, packet, uptimeSecs())) {
+    return false;
+  }
   n_detours++;
   return true;
 }

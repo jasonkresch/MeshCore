@@ -2,7 +2,8 @@
 // Specification: https://github.com/jasonkresch/meshcore-v2-proposal/blob/main/docs/stage-2.md#when-an-area-switches-over
 //
 // Repeaters that do not know version 2 drop such packets.  So each node finds out from what it hears which repeaters are ready, and
-// before it floods this way, whether version 2 adverts really arrive.
+// before it floods this way, whether version 2 adverts really arrive.  That can be wrong, for example about repeaters far away.  So it
+// is used only for private messages: without a receipt, the next attempt goes inside version 1.
 #pragma once
 #include "V2Native.h"
 #include <helpers/AdvertDataHelpers.h>
@@ -123,15 +124,11 @@ public:
 
   Area state() const { return area_.state(); }
 
-  // For group messages, which have no receipts: is the area on, and not one of its repeaters unable to pass on version 2?  A single one
-  // could cut off somebody who hears no other.
-  bool isSafeForGroups() const {
-    for (const Repeater& e : repeaters_) if (isSeen(e) && (!(e.flags & READY) || (e.flags & AMBIGUOUS))) return false;
-    return state() == Area::ON;
-  }
   int days() const { return area_.days(); }
   void force(Area a) { area_.force(a); }
   void reset() { memset((void *)this, 0, sizeof(*this)); }
+
+  bool isReady(const uint8_t* pub_key) const { return isRouteReady(pub_key, PATH_SIZE_BITS | 1); }
 
   // Can every repeater on this route pass on version 2?  'path' as in ContactInfo
   bool isRouteReady(const uint8_t* path, uint8_t path_len) const {

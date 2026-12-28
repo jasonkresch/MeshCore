@@ -68,9 +68,11 @@ public:
   /**
    * \brief  The next hop of a direct packet did not pass it on.  Put another repeater in its place, that hears us and is heard by the
    *         hop after it.  Repeaters recognise repeats by the payload, so changing the path is allowed, also for older firmware.
+   * \param  mayUse  if given, decides which repeaters are candidates.  'arg' is passed on to it
    * \returns  false if there is none
    */
-  bool findDetour(const mesh::Identity& self, mesh::Packet* packet, uint32_t now);
+  bool findDetour(const mesh::Identity& self, mesh::Packet* packet, uint32_t now,
+                  bool (*mayUse)(const uint8_t* pub_key, const void* arg) = NULL, const void* arg = NULL);
 
   /**
    * \brief  Note who has sent a copy of a flood that waits to be relayed by us: everybody in the path of that copy.  Call this before

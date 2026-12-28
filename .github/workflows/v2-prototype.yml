@@ -21,8 +21,11 @@ jobs:
     steps:
       - uses: actions/checkout@v6
 
-      - name: Fetch the release to test against
-        run: git fetch --depth 1 https://github.com/meshcore-dev/MeshCore refs/tags/repeater-v1.19.0:refs/tags/repeater-v1.19.0
+      - name: Fetch the releases to test against
+        run: |
+          for v in 1.13.0 1.19.0; do
+            git fetch --depth 1 https://github.com/meshcore-dev/MeshCore refs/tags/repeater-v$v:refs/tags/repeater-v$v
+          done
 
       - name: Old and new firmware on one simulated network
         run: test/v2_network/run.sh
@@ -71,7 +74,7 @@ jobs:
 
       - name: Build
         env:
-          FIRMWARE_VERSION: v1.19.0-v2test3
+          FIRMWARE_VERSION: v1.19.0-v2test4
           PLATFORMIO_BUILD_FLAGS: -fstack-usage ${{ matrix.flags }}
         run: |
           mkdir -p out
