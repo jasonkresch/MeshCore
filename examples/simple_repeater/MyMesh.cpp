@@ -741,7 +741,11 @@ uint32_t MyMesh::getRetransmitDelay(const mesh::Packet *packet) {
     if (turn >= 0) {
       // Time for everybody who should go first, so that we hear them, and a random part in case of a tie
       uint32_t airtime = _radio->getEstAirtimeFor(packet->getRawLength());
-      return airtime * turn / 2 + getRNG()->nextInt(0, airtime + 1) + mesh::weakCopyDelay(packet, getMargin(packet), airtime);
+      uint32_t wait = airtime * turn / 2 + getRNG()->nextInt(0, airtime + 1);
+    #ifdef V2_NATIVE
+      wait += mesh::weakCopyDelay(packet, getMargin(packet), airtime);
+    #endif
+      return wait;
     }
     t = _radio->getEstAirtimeFor(packet->getRawLength()) / 2;      // nothing to go by, so the usual random wait
   }

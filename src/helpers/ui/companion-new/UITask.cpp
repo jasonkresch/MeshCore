@@ -947,7 +947,7 @@ void UITask::onMessageRecv(mesh::Packet *pkt, const ContactInfo &from, uint8_t t
 
   uint8_t path_count = pkt->isRouteFlood() ? pkt->getPathHashCount() : 0xFF;
   char name[sizeof(from.name) + 8];
-  snprintf(name, sizeof(name), mesh::isV2Carrier(pkt, mcv2::MESSAGE) ? "%s [v2]" : "%s", from.name);
+  snprintf(name, sizeof(name), mesh::isV2(pkt, mcv2::MESSAGE) || mesh::isV2(pkt, mcv2::LOCAL) ? "%s [v2]" : "%s", from.name);
   ((MsgPreviewScreen *) msg_preview)->addPreview(path_count, name, text);
   setCurrScreen(msg_preview);
 
