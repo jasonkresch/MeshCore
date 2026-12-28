@@ -160,12 +160,13 @@ int RepeaterCensus::count(uint32_t now) const {
   return n;
 }
 
+int RepeaterCensus::countNew(uint32_t now) const {
+  int n = 0;
+  for (const Heard& h : _heard) n += isValid(h, now) && h.map_at && now + 1 - h.map_at < NeighbourMaps::GONE_SECS;
+  return n;
+}
+
 bool RepeaterCensus::areMostRepeatersNew(uint32_t now) const {
-  int n = 0, with_map = 0;
-  for (const Heard& h : _heard) {
-    if (!isValid(h, now)) continue;
-    n++;
-    with_map += h.map_at && now + 1 - h.map_at < NeighbourMaps::GONE_SECS;
-  }
-  return n > 0 && 2*with_map >= n;
+  int n = count(now);
+  return n > 0 && 2*countNew(now) >= n;
 }

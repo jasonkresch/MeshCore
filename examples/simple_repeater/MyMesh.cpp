@@ -130,13 +130,13 @@ void MyMesh::sendNeighbourMap() {
 }
 
 #ifdef V2_NATIVE
-static bool isReadyForNative(const uint8_t* pub_key, const void* area) { return ((const mcv2::AreaWatch *)area)->isReady(pub_key); }
+static bool isReadyForNative(const uint8_t* pub_key, const void* table) { return ((const mcv2::RepeaterTable *)table)->isReady(pub_key); }
 #endif
 
 bool MyMesh::findDetour(mesh::Packet* packet) {
   if (packet->getPayloadVer() != PAYLOAD_VER_1) {      // an older repeater would drop it
 #ifdef V2_NATIVE
-    if (!maps.findDetour(self_id, packet, uptimeSecs(), isReadyForNative, &v2_area)) return false;
+    if (!maps.findDetour(self_id, packet, uptimeSecs(), isReadyForNative, &v2_repeaters)) return false;
 #else
     return false;
 #endif
@@ -558,15 +558,10 @@ int MyMesh::handleRequest(ClientInfo *from, uint32_t sender_timestamp, uint8_t r
   return 0; // unknown command
 }
 
-mesh::Packet *MyMesh::createSelfAdvert(bool flood) {
+mesh::Packet *MyMesh::createSelfAdvert() {
   uint8_t app_data[MAX_ADVERT_DATA_SIZE];
   uint8_t app_data_len = _cli.buildAdvertData(ADV_TYPE_REPEATER, app_data);
 
-#ifdef V2_NATIVE
-  // While nearly all repeaters around are ready, one in four goes out as version 2, so that everybody can see whether that gets through
-  if (flood && !_prefs.v2_native_off && v2_area.state() != mcv2::Area::DORMANT
-    && (n_flood_adverts++ + self_id.pub_key[5]) % mcv2::NATIVE_ADVERT_EVERY == 0) return createNativeAdvert(self_id, app_data, app_data_len);
-#endif
   return createAdvert(self_id, app_data, app_data_len);
 }
 
@@ -800,25 +795,25 @@ bool MyMesh::isResendChannelActive() {
 
 #ifdef V2_NATIVE
 #define V2_FIRST_DAY     20089      // 1 January 2025.  Without a battery, the clock starts at some earlier date
-#define V2_AREA_FILE     "/v2area"
+#define V2_REPEATERS_FILE   "/v2reps"
 
-void MyMesh::loadV2Area() {
+void MyMesh::loadV2Repeaters() {
 #if defined(RP2040_PLATFORM)
-  File f = _fs->open(V2_AREA_FILE, "r");
+  File f = _fs->open(V2_REPEATERS_FILE, "r");
 #else
-  File f = _fs->open(V2_AREA_FILE);
+  File f = _fs->open(V2_REPEATERS_FILE);
 #endif
   if (!f) return;
-  if (f.size() != sizeof(v2_area) || f.read((uint8_t *)&v2_area, sizeof(v2_area)) != sizeof(v2_area)) v2_area.reset();
+  if (f.size() != sizeof(v2_repeaters) || f.read((uint8_t *)&v2_repeaters, sizeof(v2_repeaters)) != sizeof(v2_repeaters)) v2_repeaters.reset();
   f.close();
 }
 
-// Once a day.  If power fails right now, a few weeks of counting are lost, and nothing else.
-void MyMesh::saveV2Area() {
-  _fs->remove(V2_AREA_FILE);
-  File f = openAppend(V2_AREA_FILE);
+// Once a day.  If power fails right now, the table is lost, and fills again from adverts.
+void MyMesh::saveV2Repeaters() {
+  _fs->remove(V2_REPEATERS_FILE);
+  File f = openAppend(V2_REPEATERS_FILE);
   if (!f) return;
-  f.write((const uint8_t *)&v2_area, sizeof(v2_area));
+  f.write((const uint8_t *)&v2_repeaters, sizeof(v2_repeaters));
   f.close();
 }
 #endif
@@ -832,7 +827,7 @@ mesh::DispatcherAction MyMesh::onRecvPacket(mesh::Packet* pkt) {
 #endif
 #ifdef V2_NATIVE
   uint32_t day = getRTCClock()->getCurrentTime() / 86400;
-  if (pkt->isRouteFlood() && day > V2_FIRST_DAY) v2_area.onFlood(pkt->path, pkt->getPathHashSize(), pkt->getPathHashCount(), day, self_id.pub_key);
+  if (pkt->isRouteFlood() && day > V2_FIRST_DAY) v2_repeaters.onFlood(pkt->path, pkt->getPathHashSize(), pkt->getPathHashCount(), day, self_id.pub_key);
 #endif
   if (pkt->getRouteType() == ROUTE_TYPE_TRANSPORT_FLOOD) {
     recv_pkt_region = region_map.findMatch(pkt, REGION_DENY_FLOOD);
@@ -933,10 +928,7 @@ void MyMesh::onAdvertRecv(mesh::Packet *packet, const mesh::Identity &id, uint32
 
 #ifdef V2_NATIVE
   AdvertDataParser advert(app_data, app_data_len);
-  uint32_t day = getRTCClock()->getCurrentTime() / 86400;
-  if (advert.isValid() && advert.getType() == ADV_TYPE_REPEATER && day > V2_FIRST_DAY && !isShare(packet)) {
-    v2_area.onAdvert(id.pub_key, advert.getFeat1(), packet->getPayloadVer() == PAYLOAD_VER_2, packet->isRouteFlood() && packet->getPathHashCount() > 0, day);
-  }
+  if (advert.isValid() && advert.getType() == ADV_TYPE_REPEATER && !isShare(packet)) v2_repeaters.onAdvert(id.pub_key, advert.getFeat1());
 #endif
 
   // if this a zero hop advert (and not via 'Share'), add it to neighbours
@@ -1255,7 +1247,7 @@ void MyMesh::begin(FILESYSTEM *fs) {
   _cli.loadPrefs(_fs);
   acl.load(_fs, self_id);
 #ifdef V2_NATIVE
-  loadV2Area();
+  loadV2Repeaters();
 #endif
   // TODO: key_store.begin();
   region_map.load(_fs);
@@ -1340,7 +1332,7 @@ bool MyMesh::formatFileSystem() {
 }
 
 void MyMesh::sendSelfAdvertisement(int delay_millis, bool flood) {
-  mesh::Packet *pkt = createSelfAdvert(flood);
+  mesh::Packet *pkt = createSelfAdvert();
   if (pkt) {
     if (flood) {
       sendFloodScoped(default_scope, pkt, delay_millis, _prefs.path_hash_mode + 1);
@@ -1621,10 +1613,8 @@ void MyMesh::handleCommand(uint32_t sender_timestamp, char *command, char *reply
     }
 #ifdef V2_NATIVE
   } else if (strcmp(command, "get v2.native") == 0) {
-    static const char* const names[] = {"dormant", "trial", "on"};
-    mcv2::Report r = v2_area.report();
-    sprintf(reply, "> %s, area %s, %d of %d repeaters ready, %d days towards a change, adverts in 28 days: %d v1, %d v2", _prefs.v2_native_off ? "off" : "on",
-      names[(int)v2_area.state()], r.repeaters_ready, r.repeaters_seen, v2_area.days(), r.plain_adverts, r.native_adverts);
+    int ready, n = v2_repeaters.count(ready);
+    sprintf(reply, "> %s, %d of %d repeaters in the past week are ready", _prefs.v2_native_off ? "off" : "on", ready, n);
   } else if (strcmp(command, "set v2.native on") == 0 || strcmp(command, "set v2.native off") == 0) {
     _prefs.v2_native_off = command[15] == 'f';
     savePrefs();
@@ -1657,7 +1647,7 @@ void MyMesh::loop() {
   mesh::Mesh::loop();
 
   if (next_flood_advert && millisHasNowPassed(next_flood_advert)) {
-    mesh::Packet *pkt = createSelfAdvert(true);
+    mesh::Packet *pkt = createSelfAdvert();
     uint32_t delay_millis = 0;
     if (pkt) sendFloodScoped(default_scope, pkt, delay_millis, _prefs.path_hash_mode + 1);
 
@@ -1672,7 +1662,7 @@ void MyMesh::loop() {
 
 #ifdef V2_NATIVE
   uint32_t day = getRTCClock()->getCurrentTime() / 86400;
-  if (day > V2_FIRST_DAY && v2_area.poll(day)) saveV2Area();
+  if (day > V2_FIRST_DAY && v2_repeaters.poll(day)) saveV2Repeaters();
 #endif
 
 #ifdef NEIGHBOUR_MAPS

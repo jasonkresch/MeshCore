@@ -30,7 +30,8 @@ const int OVERHEAD = HEAD_SIZE + TAG_SIZE;
 const int RECEIPT_SIZE = 8;
 const int MAX_TEXT = 166;                  // plaintext, including its first type byte. Fills version 1's largest payload (184 bytes)
 
-// The first plaintext byte: what follows it.  Its high half is reserved, and 0.
+// The first plaintext byte: what follows it, in the low half.  Of the high half, bits 5-7 are reserved.  Send 0, and ignore them.
+const uint8_t NEW_AROUND = 0x10;       // most repeaters around the sender pass on version 2
 enum Content : uint8_t { TEXT = 0, TIMED_TEXT = 1, REQUEST = 2, RESPONSE = 3, ROUTES = 4, SIGNED_TEXT = 5, RENEWAL = 6 };
 
 struct Keys {

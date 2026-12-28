@@ -31,7 +31,7 @@
   #include <helpers/Dependents.h>
 #endif
 #ifdef V2_NATIVE
-  #include <helpers/v2/V2Area.h>
+  #include <helpers/v2/V2Repeaters.h>
 #endif
 #include <helpers/AdvertDataHelpers.h>
 #include <helpers/ArduinoHelpers.h>
@@ -81,7 +81,7 @@ struct NeighbourInfo {
 #endif
 
 #ifndef FIRMWARE_VERSION
-  #define FIRMWARE_VERSION   "v1.19.0-v2test4"
+  #define FIRMWARE_VERSION   "v1.19.0-v2test5"
 #endif
 
 #define PACKET_LOG_FILE  "/packet_log"
@@ -125,10 +125,9 @@ class MyMesh : public mesh::Mesh, public CommonCLICallbacks {
   void sendNeighbourMap();
 #endif
 #ifdef V2_NATIVE
-  mcv2::AreaWatch v2_area;
-  uint8_t n_flood_adverts = 0;
-  void loadV2Area();
-  void saveV2Area();
+  mcv2::RepeaterTable v2_repeaters;
+  void loadV2Repeaters();
+  void saveV2Repeaters();
 #endif
   uint32_t uptimeSecs() const { return _ms->getMillis() / 1000; }
   CayenneLPP telemetry;
@@ -151,7 +150,7 @@ class MyMesh : public mesh::Mesh, public CommonCLICallbacks {
   uint8_t handleAnonClockReq(const mesh::Identity& sender, uint32_t sender_timestamp, const uint8_t* data);
   int handleRequest(ClientInfo* sender, uint32_t sender_timestamp, uint8_t* payload, size_t payload_len);
   int handleRequest(ClientInfo *sender, uint32_t sender_timestamp, uint8_t req_type, uint8_t *payload, size_t payload_len);
-  mesh::Packet* createSelfAdvert(bool flood = false);
+  mesh::Packet* createSelfAdvert();
 
   File openAppend(const char* fname);
   bool isLooped(const mesh::Packet* packet, const uint8_t max_counters[]);
@@ -169,7 +168,7 @@ protected:
   void noteSenders(mesh::Packet* relay, const mesh::Packet* copy) override { maps.noteSenders(relay, copy, _prefs.sf); }
   bool isRelayNeeded(const mesh::Packet* relay) override;
   void onRelayLeftOut(mesh::Packet* relay) override;
-  uint32_t getSecondWait(const mesh::Packet* relay) override { return mayLeaveOutRelays() ? getRetransmitDelay(relay) : 0; }
+  uint32_t getSecondWait(const mesh::Packet* relay) override { return mayLeaveOutRelays() && maps.isTakingTurns(uptimeSecs()) ? getRetransmitDelay(relay) : 0; }
 #endif
   const char* getLogDateTime() override;
   void logRxRaw(float snr, float rssi, const uint8_t raw[], int len) override;

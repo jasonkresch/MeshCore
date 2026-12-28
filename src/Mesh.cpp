@@ -65,35 +65,6 @@ DispatcherAction Mesh::relayNewerVersion(Packet* pkt) {
 }
 
 #ifdef V2_NATIVE
-Packet* Mesh::createNativeAdvert(const LocalIdentity& id, const uint8_t* app_data, size_t app_data_len) {
-  if (app_data_len == 0 || app_data_len > MAX_ADVERT_DATA_SIZE) return NULL;
-  Packet* pkt = obtainNewPacket();
-  if (pkt == NULL) return NULL;
-  pkt->header = PAYLOAD_VER_2 << PH_VER_SHIFT | mcv2::ADVERT << PH_TYPE_SHIFT;
-  uint8_t* fixed = &pkt->payload[1];
-  uint32_t timestamp = _rtc->getCurrentTime();
-  pkt->payload[0] = 0;       // cost
-  memcpy(fixed, id.pub_key, PUB_KEY_SIZE);
-  memcpy(&fixed[PUB_KEY_SIZE], &timestamp, 4);
-  memcpy(&fixed[PUB_KEY_SIZE + 4], app_data, app_data_len);
-  int signed_len = PUB_KEY_SIZE + 4 + app_data_len;
-  id.sign(&fixed[signed_len], fixed, signed_len);
-  pkt->payload_len = 1 + signed_len + SIGNATURE_SIZE;
-  return pkt;
-}
-
-bool Mesh::onNativeAdvertRecv(Packet* pkt, const uint8_t* fixed, size_t len) {
-  int signed_len = len - SIGNATURE_SIZE, data_len = signed_len - PUB_KEY_SIZE - 4;
-  Identity id(fixed);
-  if (data_len > MAX_ADVERT_DATA_SIZE || self_id.matches(id.pub_key) || !id.verify(&fixed[signed_len], fixed, signed_len)) return false;
-  uint32_t timestamp;
-  uint8_t data[MAX_ADVERT_DATA_SIZE];
-  memcpy(&timestamp, &fixed[PUB_KEY_SIZE], 4);
-  memcpy(data, &fixed[PUB_KEY_SIZE + 4], data_len);
-  onAdvertRecv(pkt, id, timestamp, data, data_len);
-  return true;
-}
-
 // The rules are in https://github.com/jasonkresch/meshcore-v2-proposal/blob/main/docs/v2-spec.md#8-delivery
 DispatcherAction Mesh::onRecvNative(Packet* pkt) {
   mcv2::Native v2;
@@ -112,11 +83,8 @@ DispatcherAction Mesh::onRecvNative(Packet* pkt) {
     _tables->markSeen(pkt);
     pkt->payload[0] = cost;
     for (int i = 0; i < count; i++) if (self_id.isHashMatch(&pkt->path[i * mcv2::ID_SIZE], mcv2::ID_SIZE)) return ACTION_RELEASE;     // has been here
-    if (v2.kind == mcv2::ADVERT) {
-      if (!onNativeAdvertRecv(pkt, v2.fixed, v2.fixed_len)) return ACTION_RELEASE;
-    }
   #ifdef ENABLE_V2
-    else if (onV2Recv(pkt, v2.kind, v2.fixed, v2.fixed_len)) return ACTION_RELEASE;     // for us, so not passed on
+    if (onV2Recv(pkt, v2.kind, v2.fixed, v2.fixed_len)) return ACTION_RELEASE;     // for us, so not passed on
   #endif
     if (v2.kind == mcv2::RECEIPT) cancelPendingFinalHopResend(pkt);
     if (v2.kind == mcv2::LOCAL && pkt->payload[1]-- == 0) return ACTION_RELEASE;
@@ -1059,7 +1027,7 @@ void Mesh::sendFlood(Packet* packet, uint32_t delay_millis, uint8_t path_hash_si
 
   uint8_t pri;
   if (packet->getPayloadVer() == PAYLOAD_VER_2) {
-    pri = packet->getPayloadType() == mcv2::ADVERT ? 3 : 1;
+    pri = 1;
   } else if (packet->getPayloadType() == PAYLOAD_TYPE_PATH) {
     pri = 2;
   } else if (packet->getPayloadType() == PAYLOAD_TYPE_ADVERT) {
@@ -1093,7 +1061,7 @@ void Mesh::sendFlood(Packet* packet, uint16_t* transport_codes, uint32_t delay_m
 
   uint8_t pri;
   if (packet->getPayloadVer() == PAYLOAD_VER_2) {
-    pri = packet->getPayloadType() == mcv2::ADVERT ? 3 : 1;
+    pri = 1;
   } else if (packet->getPayloadType() == PAYLOAD_TYPE_PATH) {
     pri = 2;
   } else if (packet->getPayloadType() == PAYLOAD_TYPE_ADVERT) {

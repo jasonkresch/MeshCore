@@ -129,11 +129,6 @@ protected:
   virtual int getMargin(const Packet* packet) const { return (int)packet->getSNR() + 10; }
 
   /**
-   * \brief  An advert sent as version 2: public key, time, data, signature
-   */
-  bool onNativeAdvertRecv(Packet* packet, const uint8_t* fixed, size_t len);
-
-  /**
    * \brief  A packet of ours has not got past its first hop
    */
   virtual void onRouteBroken(const uint8_t* tag) { }
@@ -263,9 +258,6 @@ public:
   Packet* createRawData(const uint8_t* data, size_t len);
   Packet* createTrace(uint32_t tag, uint32_t auth_code, uint8_t flags = 0);
   Packet* createControlData(const uint8_t* data, size_t len);
-#ifdef V2_NATIVE
-  Packet* createNativeAdvert(const LocalIdentity& id, const uint8_t* app_data, size_t app_data_len);
-#endif
 
   /**
    * \brief  send a locally-generated Packet with flood routing
