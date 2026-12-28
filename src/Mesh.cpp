@@ -1058,7 +1058,7 @@ void Mesh::sendFlood(Packet* packet, uint32_t delay_millis, uint8_t path_hash_si
     releasePacket(packet);   // the caller has handed the packet over, so return it to the pool
     return;
   }
-  path_hash_size = packet->getPayloadVer() == PAYLOAD_VER_2 ? mcv2::ID_SIZE : getFloodIdSize(packet, path_hash_size);
+  if (packet->getPayloadVer() == PAYLOAD_VER_2) path_hash_size = mcv2::ID_SIZE;
   if (path_hash_size == 0 || path_hash_size > 3) {
     MESH_DEBUG_PRINTLN("%s Mesh::sendFlood(): invalid path_hash_size", getLogDateTime());
     releasePacket(packet);
@@ -1090,7 +1090,7 @@ void Mesh::sendFlood(Packet* packet, uint16_t* transport_codes, uint32_t delay_m
     releasePacket(packet);   // the caller has handed the packet over, so return it to the pool
     return;
   }
-  path_hash_size = packet->getPayloadVer() == PAYLOAD_VER_2 ? mcv2::ID_SIZE : getFloodIdSize(packet, path_hash_size);
+  if (packet->getPayloadVer() == PAYLOAD_VER_2) path_hash_size = mcv2::ID_SIZE;
   if (path_hash_size == 0 || path_hash_size > 3) {
     MESH_DEBUG_PRINTLN("%s Mesh::sendFlood(): invalid path_hash_size", getLogDateTime());
     releasePacket(packet);

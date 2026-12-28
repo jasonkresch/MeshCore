@@ -226,6 +226,7 @@ def setup(fw_a, fw_b, *relays, seeds=(1, 2)):
 
 def main():
     new, old = Firmware(sys.argv[1], "new", True), Firmware(sys.argv[2], "v1.19.0", False)
+    oldest = Firmware(sys.argv[3], "v1.13.0", False)        # drops packets with IDs of 2 bytes in their path
     random.seed(1)
     ver = lambda f: "v2" if f is new else "v1"
 
@@ -770,6 +771,21 @@ def main():
     new_way = (r[0].key[:2] + r[2].key[:2] + r[3].key[:2]).hex()
     check(ack in a.log and a.path_to(b) == new_way and b.path_to(a) == "".join(reversed([new_way[i:i+4] for i in (0, 4, 8)])), "both learn the way that worked", (a.path_to(b), b.path_to(a)))
 
+    print("  a repeater that does not take part in native version 2 is no detour for it")
+    for route_in_v1 in (False, True):
+        w, a, b, r = native_world(ready=lambda i: i != 2)
+        w.chain(a, r[0], r[1], r[3], b); w.chain(r[0], r[2], r[3])
+        for x, y in ((r[0], r[2]), (r[2], r[3])): w.signal[x, y] = w.signal[y, x] = -5
+        meet(w, a, b, r)
+        a.send(b, "hello"); w.settle(); b.texts()
+        check(a.path_to(b) == (r[0].key[:2] + r[1].key[:2] + r[3].key[:2]).hex(), "a route without it")
+        if route_in_v1: a.fw.node_set_native(a.h, 0, 0)
+        w.drop = lambda s, x, f: r[1] in (s, x)
+        w.air.clear()
+        res, ack = a.send(b, "around"); w.run(60000)
+        check([t for _, _, t in b.texts()] == ["around"], "%s: arrives" % ("inside version 1" if route_in_v1 else "native"))
+        check(r[0].fw.node_detours(r[0].h) == int(route_in_v1), "%s" % ("over that repeater" if route_in_v1 else "but not by a detour over it"), r[0].fw.node_detours(r[0].h))
+
     print("  somebody has moved")
     w, a, b, r = native_world(5)
     w.chain(a, r[0], r[1], r[2], b); w.chain(r[2], r[3], r[4])
@@ -853,14 +869,33 @@ def main():
     for n in (a, b): n.fw.node_add_channel(n.h, 0, key, b"v2:family")
     w.air.clear()
     for i in range(10): a.fw.node_send_group(a.h, b"alice", b"g%d" % i); w.run(9000)
-    check(b.take("group") == ["alice: g%d" % i for i in range(10)] and len(natives(w, 1)) >= 40 and not carriers(w), "they travel as version 2", len(natives(w, 1)))
-    w, a, b, r = native_world(3, lambda i: i != 1)
-    w.chain(a, *r, b); meet(w, a, b, r)
-    b.advert(); w.settle()
-    for n in (a, b): n.fw.node_add_channel(n.h, 0, key, b"v2:family")
-    w.air.clear()
-    for i in range(10): a.fw.node_send_group(a.h, b"alice", b"g%d" % i); w.run(9000)
-    check(b.take("group") == ["alice: g%d" % i for i in range(10)] and not natives(w, 1), "but inside version 1 as long as a single repeater is not ready", len(natives(w, 1)))
+    check(b.take("group") == ["alice: g%d" % i for i in range(10)] and len(carriers(w, 1)) >= 40 and not natives(w, 1), "they still travel inside version 1", (len(carriers(w, 1)), len(natives(w, 1))))
+
+    print("behind an old repeater that nobody on this side knows about")
+    for border in (old, oldest):
+        for area in (1, 2):
+            print("  a repeater with %s, and %s" % (border.name, "a trial on this side" if area == 1 else "native version 2 switched on"))
+            w = World()
+            a, near, b = Node(w, new, "alice", 1), Node(w, new, "carol", 2), Node(w, new, "bob", 3)
+            r = [Node(w, f, "relay%d" % i, 100 + i, relay=True) for i, f in enumerate((new, new, border))]
+            w.add(a, near, b, *r)
+            w.chain(a, r[0], r[1], r[2], b); w.chain(r[1], near)
+            for n in (a, near, b, r[0], r[1]): n.fw.node_set_native(n.h, 1, area)
+            for n in r[:2]: n.fw.node_set_relaying(n.h, 0, 1)
+            w.get_acquainted(r[:2])
+            for n in r[:2]: n.fw.node_repeater_flood(n.h, n.name.encode()); w.run(6000)
+            for n in (a, near, b): n.advert(); w.settle()
+            w.skip(8 * 86400); w.settle()           # what came with bob's advert is forgotten
+            for n in (a, near, b): n.fw.node_set_native(n.h, 1, area); n.fw.node_add_channel(n.h, 0, key, b"v2:family")
+            w.air.clear()
+            for i in range(5): a.fw.node_send_group(a.h, b"alice", b"g%d" % i); w.run(9000)
+            want = ["alice: g%d" % i for i in range(5)]
+            check(near.take("group") == want and b.take("group") == want, "a group message reaches both sides")
+            check(natives(w, 1) == [] and {p[1] >> 6 for p in (body(f) for _, _, f in w.air) if p[0] == 6} == {0}, "inside version 1, with IDs of 1 byte")
+            w.air.clear()
+            check(deliver(w, a, b, "private", tries=2) and [t for _, _, t in b.texts()] == ["private"], "a private message arrives by the second attempt")
+            check((natives(w, 0) != []) == (area == 2), "the first was %s" % ("native" if area == 2 else "inside version 1"))
+            check(deliver(w, b, a, "and back", tries=2) and [t for _, _, t in a.texts()] == ["and back"], "and so does the answer")
 
     print("\n%s" % ("%d FAILED" % failures if failures else "all passed"))
     return failures > 0

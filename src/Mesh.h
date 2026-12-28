@@ -50,7 +50,6 @@ protected:
   void onPacketExpired(Packet* pkt) override;
 
   virtual uint32_t getCADFailRetryDelay() const override;
-  virtual uint8_t getFloodIdSize(const Packet* packet, uint8_t wanted) const { return wanted; }     // bytes for each repeater in the path
 
   /**
    * \brief  Decide what to do with received packet, ie. discard, forward, or hold

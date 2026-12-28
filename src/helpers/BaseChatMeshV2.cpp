@@ -714,12 +714,8 @@ bool BaseChatMesh::sendV2Group(int idx, uint8_t content, const uint8_t* head, si
   const uint8_t* secret = channels[idx].channel.secret;
   if (is_signed) mcv2::GroupSignature::sign(self_id, getV2Hint(idx), counter, plain, start + head_len + len);
   uint8_t* dest;
-#ifdef V2_NATIVE
-  bool native = isV2NativeAllowed() && v2_area.isSafeForGroups();
-#else
-  bool native = false;
-#endif
-  mesh::Packet* pkt = beginV2Packet(mcv2::GROUP, native, dest);
+  // Always inside version 1.  There are no receipts, so nobody would notice if an old repeater, perhaps far away, had dropped it
+  mesh::Packet* pkt = beginV2Packet(mcv2::GROUP, false, dest);
   if (pkt) pkt = finishV2Packet(pkt, mcv2::GROUP, sealV2Group(secret, self_id.pub_key, counter, plain, start + head_len + len, dest));
   if (pkt == NULL) return false;
   sendFloodScoped(channels[idx].channel, pkt);
@@ -827,14 +823,6 @@ mesh::DispatcherAction BaseChatMesh::onRecvPacket(mesh::Packet* pkt) {
   uint32_t now = getRTCClock()->getCurrentTime();
   if (pkt->isRouteFlood() && now > V2_CLOCK_IS_SET) v2_area.onFlood(pkt->path, pkt->getPathHashSize(), pkt->getPathHashCount(), now / 86400, self_id.pub_key);
   return Mesh::onRecvPacket(pkt);
-}
-
-uint8_t BaseChatMesh::getFloodIdSize(const mesh::Packet* packet, uint8_t wanted) const {
-  mcv2::Kind kind;
-  size_t len;
-  // With IDs of 1 byte, a route cannot be used for version 2 as such.  Where nearly all repeaters are ready, they all know longer ones.
-  if (wanted < mcv2::ID_SIZE && v2_area.state() != mcv2::Area::DORMANT && mesh::viewV2(packet, kind, len)) return mcv2::ID_SIZE;
-  return wanted;
 }
 #endif
 

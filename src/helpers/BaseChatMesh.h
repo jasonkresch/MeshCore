@@ -293,7 +293,6 @@ protected:
   virtual bool isV2NativeAllowed() const { return true; }
   virtual void saveV2Area() { }       // once a day
   mesh::DispatcherAction onRecvPacket(mesh::Packet* pkt) override;
-  uint8_t getFloodIdSize(const mesh::Packet* packet, uint8_t wanted) const override;
   void onRouteBroken(const uint8_t* tag) override;
 #else
   void onRouteBroken(const uint8_t* tag);

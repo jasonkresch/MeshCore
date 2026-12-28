@@ -98,13 +98,18 @@ struct Node : Edges, BaseChatMesh {
     event("msg", std::string(c.name) + " " + (p->getPayloadType() == PAYLOAD_TYPE_GRP_DATA || p->getPayloadVer() > PAYLOAD_VER_1 ? "v2 " : "v1 ") + std::to_string(ts) + " " + text);
   }
   void onCommandDataRecv(const ContactInfo&, mesh::Packet*, uint32_t, const char*) override {}
+#ifdef BEFORE_1_14
+  #define OUT_PATH_UNKNOWN   -1
+  #define getOutboundTotal() getOutboundCount(0xFFFFFFFF)
+#else
   void onCLICommandRecv(const ContactInfo&, mesh::Packet*, uint32_t, const char*, char*) override {}
+  void onChannelDataRecv(const mesh::GroupChannel&, mesh::Packet*, uint16_t, const uint8_t* data, size_t len) override { event("data", std::string((const char *)data, len)); }
+#endif
   void onSignedMessageRecv(const ContactInfo&, mesh::Packet*, uint32_t, const uint8_t*, const char*) override {}
   uint32_t calcFloodTimeoutMillisFor(uint32_t t) const override { return 500 + 16*t; }
   uint32_t calcDirectTimeoutMillisFor(uint32_t t, uint8_t path_len) const override { return 500 + (6*t + 250) * ((path_len & 63) + 1); }
   void onSendTimeout() override { event("timeout", ""); }
   void onChannelMessageRecv(const mesh::GroupChannel&, mesh::Packet*, uint32_t, const char* text) override { event("group", text); }
-  void onChannelDataRecv(const mesh::GroupChannel&, mesh::Packet*, uint16_t, const uint8_t* data, size_t len) override { event("data", std::string((const char *)data, len)); }
   uint8_t onContactRequest(const ContactInfo&, uint32_t, const uint8_t*, uint8_t, uint8_t*) override { return 0; }
   void onContactResponse(const ContactInfo&, const uint8_t*, uint8_t) override {}
 #ifndef NEIGHBOUR_MAPS
@@ -152,8 +157,10 @@ struct Node : Edges, BaseChatMesh {
     if (pkt) sendZeroHop(pkt);
     return pkt;
   }
+  static bool isReadyForNative(const uint8_t* pub_key, const void* area) { return ((const mcv2::AreaWatch *)area)->isReady(pub_key); }
   bool findDetour(mesh::Packet* packet) override {
-    if (!maps.findDetour(self_id, packet, uptimeSecs())) return false;
+    bool is_newer = packet->getPayloadVer() != PAYLOAD_VER_1;
+    if (!maps.findDetour(self_id, packet, uptimeSecs(), is_newer ? isReadyForNative : NULL, &v2_area)) return false;
     detours++;
     return true;
   }
@@ -329,11 +336,13 @@ API int node_send_group(Node* n, const char* name, const char* text) {
   n->getChannel(0, ch);
   return n->sendGroupMessage(n->Edges::rtc.now, ch.channel, name, text, strlen(text));
 }
+#ifndef BEFORE_1_14
 API void node_send_group_data(Node* n, const char* data) {
   ChannelDetails ch;
   n->getChannel(0, ch);
   n->sendGroupData(ch.channel, NULL, OUT_PATH_UNKNOWN, 0xFF00, (const uint8_t *)data, strlen(data));
 }
+#endif
 #ifdef ENABLE_V2
 API void node_set_v2(Node* n, int on) { n->v2_on = on; }
 API void node_set_flash(Node* n, int ok) { n->flash_ok = ok; }

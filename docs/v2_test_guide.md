@@ -17,8 +17,8 @@ What it adds to MeshCore 1.19 (`dev` of 26 December 2026):
 | Channel sensing (`cad`) is on | all | switched on once at the first start, and then as you set it |
 | Private messages in version 2 | companion | `[v2]` beside the sender's name on the screen, once both sides have this firmware |
 | Fresh keys now and then | companion | nothing. `get v2 <name>` shows how often |
-| Version 2 packets as such, instead of inside version 1 | all | nothing. `get v2.native` tells how far the area is |
-| Secure and signed group channels | companion | see [below](#secure-group-channels) |
+| Version 2 packets sent directly, instead of inside version 1. Only for private messages | all | nothing. `get v2.native` shows the state |
+| Secure and signed group channels. Always inside version 1 packets, so that old repeaters forward them | companion | see [below](#secure-group-channels) |
 
 Repeater logins, requests, commands and telemetry still work as in version 1. The phone app needs no change.
 
@@ -82,9 +82,11 @@ Send a flood advert from every companion after installing, because the advert is
 
 **9. Fresh keys.** After about four messages back and forth, `get v2 <name>` should say `keys renewed: 1 times` on both sides. Restart one side in the middle of it and try again.
 
-**10. Version 2 as such.** Normally an area needs weeks to switch over. To try it now, enter `v2.area 2` on both companions, after every repeater has sent an advert that they have heard. `get v2` then counts messages sent `native`. The setting lasts until the next change by itself.
+**10. Direct version 2 packets.** Normally a radio starts to use them only after several weeks. To test them now, enter `v2.area 2` on both companions, after every repeater has sent an advert that they have received. `get v2` then counts private messages sent `native`. The setting lasts until the radio changes it by itself.
 
-**11. Long messages.** The longest the app allows, and some with emoji or non-Latin letters.
+**11. An old repeater that nobody knows about.** Do test 10 with a repeater between the companions that has normal firmware, if possible version 1.13 or older. The first attempt at a private message is lost there, and the second one should arrive. Messages in a `v2:` channel should all arrive at the first attempt, because they are never sent directly.
+
+**12. Long messages.** The longest the app allows, and some with emoji or non-Latin letters.
 
 ## Secure group channels
 
@@ -107,7 +109,7 @@ These commands show what a companion is doing:
 | `get v2 Alice` | what the next message to Alice will use, the counters, and how often keys were renewed |
 | `set v2 off` | use version 1 only. Send an advert afterwards |
 | `v2.restart Alice` | begin anew with Alice, if nothing gets through any more |
-| `get v2.native`, `set v2.native off` | whether version 2 is sent as such, and how far the area is |
+| `get v2.native`, `set v2.native off` | whether private messages may be sent as direct version 2 packets, and whether the repeaters around are ready for that |
 | `get home.repeater`, `set home.repeater off` | which repeater you depend on, and whether to tell it |
 
 There are two ways to enter them:
@@ -139,10 +141,12 @@ A message in a chat that begins with `[Notice from your own radio]` is just that
 - After removing a contact and adding it again, old messages from that contact, recorded by someone, could be shown once more.
 - If the storage is erased and the identity restored, the clock must be right before the first message is sent. The app sets it on connecting.
 - Anybody can write repeaters' names into the path of a packet. Somebody close to a repeater, with a signal as strong as one of its neighbours, can make it believe that a packet has been relayed. Then it may leave out its own relay. It takes a transmitter on the spot, and `set relay.cancel off` prevents it.
+- Repeaters recognise a direct version 2 packet by its last 8 bytes, and cannot check whether it is genuine. Somebody who sends a damaged copy with the same last 8 bytes can keep repeaters from forwarding the real one. The next attempt has other bytes. Packets inside version 1 are not affected.
+- A radio identifies the repeaters on a route by 2-byte IDs. With routes of 1-byte IDs, which is the default, messages on known routes always go inside version 1.
 - The marker byte (`F2`), the advert bits and the control packets (`A0`, `B0`) are not agreed with the MeshCore developers and may change. Then all test devices need the new firmware.
 
 ## How it was tested so far
 
-[`test/v2_network`](../test/v2_network) runs the real message code of this branch and of version 1.19.0 on one simulated radio network: every combination of old and new, lost frames, restarts at every point of a key renewal, failing or lost storage, changed, forged and repeated frames, repeaters that die, people who move, and an area switching over in four simulated months. [`test/v2_crypto`](../test/v2_crypto) checks the cryptography against published test vectors. [`test/v2_storage`](../test/v2_storage) cuts the power at every step of saving. [`test/flasher`](../test/flasher) compares the web flasher with Adafruit's own tool. None of them says anything about timing on the air, range, or how it does on a busy channel.
+[`test/v2_network`](../test/v2_network) runs the real message code of this branch, of version 1.19.0 and of version 1.13.0 on one simulated radio network: every combination of old and new, lost frames, restarts at every point of a key renewal, failing or lost storage, changed, forged and repeated frames, repeaters that die, people who move, old repeaters that a sender does not know about, and the change to direct packets over four simulated months. [`test/v2_crypto`](../test/v2_crypto) checks the cryptography against published test vectors. [`test/v2_storage`](../test/v2_storage) cuts the power at every step of saving. [`test/flasher`](../test/flasher) compares the web flasher with Adafruit's own tool. None of them says anything about timing on the air, range, or how it does on a busy channel.
 
 Written with Claude (Anthropic).

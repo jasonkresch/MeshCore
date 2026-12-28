@@ -138,7 +138,8 @@ int NeighbourMaps::marginThrough(const Entry& via, const mesh::Identity& self, c
   return first < second ? first : second;
 }
 
-bool NeighbourMaps::findDetour(const mesh::Identity& self, mesh::Packet* packet, uint32_t now) {
+bool NeighbourMaps::findDetour(const mesh::Identity& self, mesh::Packet* packet, uint32_t now,
+                               bool (*mayUse)(const uint8_t* pub_key, const void* arg), const void* arg) {
   int size = packet->getPathHashSize(), count = packet->getPathHashCount();
   if (!packet->isRouteDirect() || count < 2) return false;     // after the last repeater comes a person, who is on no map
   int id_len = size < 2 ? size : 2;
@@ -152,7 +153,7 @@ bool NeighbourMaps::findDetour(const mesh::Identity& self, mesh::Packet* packet,
     if (!isCurrent(e, now) || self.matches(e.pub_key)) continue;
     bool on_route = false;
     for (int k = 1; k < count; k++) on_route |= memcmp(e.pub_key, &packet->path[k*size], size) == 0;
-    if (on_route) continue;
+    if (on_route || (mayUse && !mayUse(e.pub_key, arg))) continue;
     int margin = marginThrough(e, self, next, id_len);
     if (margin > best_margin) { best_margin = margin; best = i; }
   }
