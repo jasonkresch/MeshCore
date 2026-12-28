@@ -82,7 +82,19 @@ const char* Packet::getHashHex() const {
   return hash_hex;
 }
 
+// The 4 bytes that an ACK is recognised by, or NULL if this is none
+static const uint8_t* ackIn(const Packet* p) {
+  if (p->getPayloadVer() != PAYLOAD_VER_1) return NULL;
+  if (p->getPayloadType() == PAYLOAD_TYPE_ACK && p->payload_len >= 4) return p->payload;
+  return p->getPayloadType() == PAYLOAD_TYPE_MULTIPART && p->payload_len >= 5 && (p->payload[0] & 0x0F) == PAYLOAD_TYPE_ACK ? &p->payload[1] : NULL;
+}
+
 bool Packet::isRetryMatch(const Packet* outbound) const {
+  // A repeater does not pass on an ACK, but makes a new one.  Releases 1.7.4 to 1.15 leave out what follows its first 4 bytes, and one
+  // of several parts may come back as a plain ACK.
+  const uint8_t *ack = ackIn(this), *out_ack = ackIn(outbound);
+  if (ack && out_ack) return this->getPathHashCount() < outbound->getPathHashCount() && memcmp(ack, out_ack, 4) == 0;
+
   // Only packets of the same payload type can be retries of each other.
   if (this->getPayloadType() != outbound->getPayloadType() || this->getPayloadVer() != outbound->getPayloadVer()) return false;
 
