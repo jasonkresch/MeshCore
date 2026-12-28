@@ -674,10 +674,22 @@ void MyMesh::logRxRaw(float snr, float rssi, const uint8_t raw[], int len) {
 #endif
 }
 
+#ifdef WITH_BRIDGE
+// Neighbour maps and notices to a home repeater are about radio links, so they would mislead the other side
+static bool isForBridge(const mesh::Packet* pkt) {
+#ifdef NEIGHBOUR_MAPS
+  if (pkt->getPayloadVer() != PAYLOAD_VER_1 || pkt->getPayloadType() != PAYLOAD_TYPE_CONTROL || !pkt->isRouteDirect()) return true;
+  return (pkt->payload[0] & 0xF0) != CTL_TYPE_NEIGHBOUR_MAP && (pkt->payload[0] & 0xF0) != CTL_TYPE_HOME_REPEATER;
+#else
+  return true;
+#endif
+}
+#endif
+
 void MyMesh::logRx(mesh::Packet *pkt, int len, float score) {
 #ifdef WITH_BRIDGE
   if (_prefs.bridge_pkt_src == 1) {
-    bridge.sendPacket(pkt);
+    if (isForBridge(pkt)) bridge.sendPacket(pkt);
   }
 #endif
 
@@ -703,7 +715,7 @@ void MyMesh::logRx(mesh::Packet *pkt, int len, float score) {
 void MyMesh::logTx(mesh::Packet *pkt, int len) {
 #ifdef WITH_BRIDGE
   if (_prefs.bridge_pkt_src == 0) {
-    bridge.sendPacket(pkt);
+    if (isForBridge(pkt)) bridge.sendPacket(pkt);
   }
 #endif
 

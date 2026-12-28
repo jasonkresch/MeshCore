@@ -143,6 +143,7 @@ A message in a chat that begins with `[Notice from your own radio]` is just that
 - Anybody can write repeaters' names into the path of a packet. Somebody close to a repeater, with a signal as strong as one of its neighbours, can make it believe that a packet has been relayed. Then it may leave out its own relay. It takes a transmitter on the spot, and `set relay.cancel off` prevents it.
 - Repeaters recognise a direct version 2 packet by its last 8 bytes, and cannot check whether it is genuine. Somebody who sends a damaged copy with the same last 8 bytes can keep repeaters from forwarding the real one. The next attempt has other bytes. Packets inside version 1 are not affected.
 - A radio identifies the repeaters on a route by 2-byte IDs. With routes of 1-byte IDs, which is the default, messages on known routes always go inside version 1.
+- If the same identity is used on two radios, both need this firmware. Otherwise the version 1 messages of the older one are refused.
 - The marker byte (`F2`), the advert bits and the control packets (`A0`, `B0`) are not agreed with the MeshCore developers and may change. Then all test devices need the new firmware.
 
 ## How it was tested so far

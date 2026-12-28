@@ -49,6 +49,9 @@ void BridgeBase::handleReceivedPacket(mesh::Packet *packet) {
 
   if (!_seen_packets.wasSeen(packet)) {
     _seen_packets.markSeen(packet);
+  #ifdef NEIGHBOUR_MAPS
+    packet->_snr = 127;      // a cable is as good as it gets.  Else it would be that of some earlier packet
+  #endif
     // bridge_delay provides a buffer to prevent immediate processing conflicts in the mesh network.
     _mgr->queueInbound(packet, millis() + _prefs->bridge_delay);
   } else {

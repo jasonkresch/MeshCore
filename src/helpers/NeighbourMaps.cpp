@@ -53,10 +53,33 @@ int NeighbourMaps::findLastHop(const mesh::Packet* packet) const {
   return found;
 }
 
+// Every repeater relays a flood once.  So if two copies come from the same ID of 1 byte by different ways, two repeaters share that ID.
+bool NeighbourMaps::isFromNamesake(const mesh::Packet* packet) {
+  int count = packet->getPathHashCount();
+  const uint8_t* hash = packet->calculatePacketHash();
+  Copy c = {{hash[0], hash[1]}, packet->path[count - 1], (uint8_t)count};
+  for (int i = 0; i < count - 1; i++) c.way = c.way*31 + packet->path[i];
+  for (const Copy& o : _copies) if (memcmp(o.hash, c.hash, 2) == 0 && o.id == c.id) return o.way != c.way;
+  _copies[_next_copy] = c;
+  _next_copy = (_next_copy + 1) % 8;
+  return false;
+}
+
 void NeighbourMaps::heardFlood(const mesh::Packet* packet, uint8_t sf, uint32_t now) {
   int size = packet->getPathHashSize(), count = packet->getPathHashCount();
   if (count == 0 || size > 3) return;
   int i = findLastHop(packet);
+  if (size == 1 && i != -1 && isFromNamesake(packet)) {
+    // Neither may be forgotten when a relay is left out.  One of them can be an older repeater whose adverts are rare or do not reach us
+    if (i >= 0) {
+      Entry* e = findRoom(now);
+      e->pub_key[0] = packet->path[count - 1];
+      e->key_len = 1;
+      read(*e, packet->getSNR(), sf, now);
+      return;
+    }
+    for (int k = 0; k < _num; k++) if (_entries[k].key_len && _entries[k].pub_key[0] == packet->path[count - 1]) _entries[k].heard_at = now ? now : 1;
+  }
   if (i == -2) return;
   Entry& e = i >= 0 ? _entries[i] : *findRoom(now);
   if (size > e.key_len) {
@@ -106,7 +129,8 @@ NeighbourMaps::Result NeighbourMaps::onMapRecv(const mesh::Identity& self, const
     if (e.key_len < PUB_KEY_SIZE || memcmp(e.pub_key, &data[2], 2) != 0) continue;
     uint32_t timestamp;
     memcpy(&timestamp, &data[4], 4);
-    if (e.map_timestamp && (int32_t)(timestamp - e.map_timestamp) <= 0) { result = REFUSED; continue; }     // heard before
+    // Heard before?  But if its last map is too old to be used, it may have restarted and lost the time
+    if (isCurrent(e, now) && (int32_t)(timestamp - e.map_timestamp) <= 0) { result = REFUSED; continue; }
     if (!mesh::Identity(e.pub_key).verify(&data[body_len], data, body_len)) { result = REFUSED; continue; }
 
     e.map_timestamp = timestamp;

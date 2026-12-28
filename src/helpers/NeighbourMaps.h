@@ -120,10 +120,13 @@ private:
     Link links[MAX_LINKS];
   } _entries[MAX_ENTRIES] = {};
   int _num = 0;
+  struct Copy { uint8_t hash[2], id, way; } _copies[8] = {};     // of floods with IDs of 1 byte, by the last repeater
+  uint8_t _next_copy = 0;
   uint32_t _dropped_at = 0;           // when a repeater that is still around had to make room for another one.  0 = never
 
   Entry* findRoom(uint32_t now);
   int findLastHop(const mesh::Packet* packet) const;
+  bool isFromNamesake(const mesh::Packet* packet);
   static bool isReached(const Entry& from, const uint8_t* id);
   static bool hearsUs(const Entry& e, bool has_map);
   bool isThere(const Entry& e, uint32_t now) const { return now - e.heard_at < (e.map_timestamp ? GONE_SECS : GONE_OLD_SECS); }
