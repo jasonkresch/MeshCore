@@ -69,7 +69,7 @@ protected:
   virtual bool allowPacketForward(const Packet* packet);
 
   /**
-   * \returns  true to relay group floods last, and to relay fewer of them as the channel fills
+   * \returns  true to leave out needless relays of group floods sooner as the channel fills
    */
   virtual bool isThinningGroupFloods() const { return false; }
 

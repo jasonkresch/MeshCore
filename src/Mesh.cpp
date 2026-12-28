@@ -710,20 +710,22 @@ DispatcherAction Mesh::routeRecvPacket(Packet* packet) {
     self_id.copyHashTo(&packet->path[n * packet->getPathHashSize()], packet->getPathHashSize());
     packet->setPathHashCount(n + 1);
 
-    if (isThinningGroupFloods()) {
-    #ifdef NEIGHBOUR_MAPS
-      // n == 0: we heard the sender itself, and may be the only repeater that did, so never thin those out
-      if (n > 0 && isGroupFlood(packet) && _rng->nextInt(0, 1000) < groupRelayDropPerMille(getChannelLoad()) && !isRelayNeeded(packet)) {
-        onRelayLeftOut(packet);
-        return ACTION_RELEASE;
-      }
-    #endif
-      return ACTION_RETRANSMIT_DELAYED(isUrgentFlood(packet) ? 1 : 10 + n, getRetransmitDelay(packet));
+  #ifdef NEIGHBOUR_MAPS
+    // n == 0: we heard the sender itself, and may be the only repeater that did, so never thin those out
+    if (isThinningGroupFloods() && n > 0 && isGroupFlood(packet) && _rng->nextInt(0, 1000) < groupRelayDropPerMille(getChannelLoad())
+      && !isRelayNeeded(packet)) {
+      onRelayLeftOut(packet);
+      return ACTION_RELEASE;
     }
+  #endif
 
     uint32_t d = getRetransmitDelay(packet);
     // as this propagates outwards, give it lower and lower priority
+  #ifdef PRIVATE_FIRST
+    return ACTION_RETRANSMIT_DELAYED(isUrgentFlood(packet) ? 1 : 10 + n, d);
+  #else
     return ACTION_RETRANSMIT_DELAYED(packet->getPathHashCount(), d);   // give priority to closer sources, than ones further away
+  #endif
   }
   return ACTION_RELEASE;
 }

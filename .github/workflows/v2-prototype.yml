@@ -67,7 +67,7 @@ jobs:
         flags: [""]
         include:
           - environment: RAK_4631_repeater_bridge_rs232_serial1      # not for the flasher, only to see that it builds
-            flags: -DADAPTIVE_RELAY -DNEIGHBOUR_MAPS -DRELAY_NEWER_VERSIONS -DCHANNEL_SENSING
+            flags: -DADAPTIVE_RELAY -DNEIGHBOUR_MAPS -DRELAY_NEWER_VERSIONS -DCHANNEL_SENSING -DPRIVATE_FIRST
     steps:
       - uses: actions/checkout@v6
       - uses: ./.github/actions/setup-build-environment
