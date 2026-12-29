@@ -1,6 +1,7 @@
 #pragma once
 
 #include "Mesh.h"
+#include <helpers/RoutingPolicy.h>
 #include <string.h>   // strlen (used by formatResendRatio)
 
 class StatsFormatHelper {
@@ -53,6 +54,14 @@ public:
       driver.getPacketsRecvErrors()
     );
   }
+
+#ifdef AUTO_FLOOD_LIMIT
+  // What the automatic limit for floods is doing.  It is also worked out while it is switched off.
+  static void formatFloodLimit(char* reply, float use, uint8_t busy_percent, uint32_t n_over_limit) {
+    sprintf(reply, ", channel in use %d%%, group messages up to %d repeaters, %lu floods not passed on",
+      (int)(use * 100 + 0.5f), (int)mesh::floodReach(use, busy_percent), (unsigned long)n_over_limit);
+  }
+#endif
 
   // Appends ", resends <n_resent>/<n_sent_direct> (<pct>%)" to reply (which already holds the
   // max.resend value). Reports the resend share of direct-route TXs; pct is 0 when nothing was sent.

@@ -51,6 +51,8 @@ public:
     return isChannelActive();
   }
 
+  uint8_t senseChannel() override;
+
   virtual void setParams(float freq, float bw, uint8_t sf, uint8_t cr) = 0;
   uint32_t getRngSeed();
   void setTxPower(int8_t dbm);

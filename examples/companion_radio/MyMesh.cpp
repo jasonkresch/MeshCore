@@ -2377,6 +2377,18 @@ bool MyMesh::handleCommand(const char* command, uint32_t sender_timestamp, char*
     }
     return true;
   }
+#ifdef FLOOD_RESEND
+  if (strcmp(command, "get flood.resend") == 0) {
+    sprintf(reply, "> %s, %lu sent again", _prefs.flood_resend_off ? "off" : "on", (unsigned long)getNumResentFlood());
+    return true;
+  }
+  if (strcmp(command, "set flood.resend on") == 0 || strcmp(command, "set flood.resend off") == 0) {
+    _prefs.flood_resend_off = command[18] == 'f';
+    savePrefs();
+    strcpy(reply, "OK");
+    return true;
+  }
+#endif
   if (strcmp(command, "get max.resend") == 0) {
     sprintf(reply, "> %d", (uint32_t)_prefs.max_resend_attempts);
     if (_prefs.max_resend_attempts) {   // plain "> 0" when resends are disabled

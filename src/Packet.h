@@ -1,6 +1,7 @@
 #pragma once
 
 #include <MeshCore.h>
+#include <string.h>
 
 namespace mesh {
 
@@ -67,6 +68,7 @@ public:
                               // one ACK-cancellable resend from resendPacket(); not wire-serialized.
   uint8_t _detours;          // runtime-only: how often this node has replaced a silent next hop
   bool _wants_detour;        // runtime-only: all resends are used up, this is the last wait for the next hop
+  bool _passed_on;           // runtime-only, for a flood: a repeater has been heard sending it
 #ifdef NEIGHBOUR_MAPS
   // runtime-only, for a flood that waits to be relayed: who has sent a copy so far.  See NeighbourMaps
   uint8_t _senders[MAX_FLOOD_SENDERS][2];
@@ -110,6 +112,16 @@ public:
   const uint8_t* getIdBytes(uint16_t& len) const {
     len = getPayloadVer() > PAYLOAD_VER_1 && payload_len > NEWER_VER_ID_SIZE ? NEWER_VER_ID_SIZE : payload_len;
     return &payload[payload_len - len];
+  }
+
+  /**
+   * \returns  true if both are copies of the same flood, whichever way they have taken
+   */
+  bool isSameFlood(const Packet* other) const {
+    uint16_t len, other_len;
+    const uint8_t *id = getIdBytes(len), *other_id = other->getIdBytes(other_len);
+    return isRouteFlood() && other->isRouteFlood() && getPayloadType() == other->getPayloadType() && getPayloadVer() == other->getPayloadVer()
+      && len == other_len && memcmp(id, other_id, len) == 0;
   }
 
   /**

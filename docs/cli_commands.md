@@ -595,6 +595,33 @@ Refer to the node's manual for the correct settings to use.
 
 ---
 
+#### View or change whether a flood is sent again if it seems to be lost at its start
+**Usage:**
+- `get flood.resend`
+- `set flood.resend <on|off>`
+
+**Default:** `on`
+
+**Note:** After it has started a flood, the node listens. If it hears no repeater passing the packet on, it sends the same packet again after about 5 seconds, at most twice. A repeater that has received a flood directly from its sender does the same, at most once. Repeaters and radios that already have the packet ignore the copy. `get` also tells how often this has happened.
+
+---
+
+#### View or change the automatic limit for floods
+**Usage:**
+- `get flood.auto`
+- `set flood.auto <on|off>`
+- `get flood.busy`
+- `set flood.busy <percent>`
+
+**Parameters:**
+- `percent`: the use of the channel (10-100) at which a group message may have crossed 3 repeaters. A lower value protects private messages more, a higher one lets group messages travel further
+
+**Default:** `on`, `60`
+
+**Note:** The repeater measures for how much of the last minute the channel was in use. The busier it is, the fewer repeaters a flood may have crossed if it is to be passed on: with the default, a group message 18 at 10%, 9 at 20%, 6 at 30% and 3 at 60%. Requests and logins may have crossed twice as many, private messages, receipts and returned paths three times as many, and adverts of repeaters, room servers and sensors a quarter. A flood heard directly from its sender is always passed on. `flood.max`, `flood.max.unscoped` and `flood.max.advert` still apply. `get flood.auto` also tells the present use of the channel, the present limit for group messages, and how many floods were not passed on.
+
+---
+
 #### View or change whether needless relays are left out
 **Usage:**
 - `get relay.cancel`

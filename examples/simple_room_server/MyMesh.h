@@ -156,6 +156,12 @@ protected:
     return _prefs.cad_enabled;
   }
   bool isResendChannelActive() override;   // non-invasive resend LBT (preamble/RSSI, no CAD)
+#ifdef FLOOD_RESEND
+  bool isResendingFloods() const override { return !_prefs.flood_resend_off; }
+#endif
+#ifdef AUTO_FLOOD_LIMIT
+  uint8_t getFloodBusy() const override { return _prefs.flood_auto_off ? 0 : _prefs.flood_busy; }
+#endif
   int getAGCResetInterval() const override {
     return ((int)_prefs.agc_reset_interval) * 4000;   // milliseconds
   }
@@ -234,6 +240,12 @@ public:
   void formatStatsReply(char *reply) override;
   void formatRadioStatsReply(char *reply) override;
   void formatPacketStatsReply(char *reply) override;
+#ifdef FLOOD_RESEND
+  void formatFloodResendReply(char *reply) override { sprintf(reply, ", %lu sent again", (unsigned long)getNumResentFlood()); }
+#endif
+#ifdef AUTO_FLOOD_LIMIT
+  void formatFloodAutoReply(char *reply) override { StatsFormatHelper::formatFloodLimit(reply, getChannelUse(), _prefs.flood_busy, n_over_limit); }
+#endif
   void startRegionsLoad() override;
   bool saveRegions() override;
   void onDefaultRegionChanged(const RegionEntry* r) override;

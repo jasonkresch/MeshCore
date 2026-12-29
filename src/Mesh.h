@@ -89,6 +89,22 @@ protected:
    */
   virtual uint8_t getExtraAckTransmitCount() const;
 
+#ifdef FLOOD_RESEND
+  uint32_t getFloodResendDelay(const Packet* packet) override;
+  /**
+   * \returns  true to send a flood once more if it seems to be lost right at its start
+   */
+  virtual bool isResendingFloods() const { return true; }
+#endif
+
+#ifdef AUTO_FLOOD_LIMIT
+  /**
+   * \returns  the use of the channel (percent) at which a group message may have crossed 3 repeaters, or 0 for no automatic limit
+   */
+  virtual uint8_t getFloodBusy() const { return 0; }
+  uint32_t n_over_limit = 0;         // floods not passed on, as they had come too far
+#endif
+
 #ifdef NEIGHBOUR_MAPS
   /**
    * \brief  A copy of a flood that we are about to relay, or are waiting to.  Remember in 'relay' who has sent it.

@@ -216,6 +216,16 @@ bool RadioLibWrapper::isChannelActive() {
   return false;
 }
 
+#ifndef CHANNEL_SIGNAL_MARGIN
+  #define CHANNEL_SIGNAL_MARGIN  12   // dB above the noise floor
+#endif
+
+uint8_t RadioLibWrapper::senseChannel() {
+  if (!isInRecvMode()) return CHANNEL_QUIET;
+  if (isReceivingPacket()) return CHANNEL_PACKET;
+  return _noise_floor != 0 && getCurrentRSSI() > _noise_floor + CHANNEL_SIGNAL_MARGIN ? CHANNEL_SIGNAL : CHANNEL_QUIET;
+}
+
 float RadioLibWrapper::getLastRSSI() const {
   return _radio->getRSSI();
 }

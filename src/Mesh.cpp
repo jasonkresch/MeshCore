@@ -27,6 +27,17 @@ uint8_t Mesh::getExtraAckTransmitCount() const {
   return 0;
 }
 
+#ifdef FLOOD_RESEND
+// Later on, a flood travels in many copies, but its first packets can be lost, and then nobody else will ever know.  So whoever starts
+// it listens for a repeater passing it on, and the repeaters that have heard it from there do the same.
+uint32_t Mesh::getFloodResendDelay(const Packet* packet) {
+  int hops = packet->getPathHashCount();        // we are the last of them, unless this packet is our own
+  if (!isResendingFloods() || packet->sending_attempts >= (hops == 0 ? 2 : hops == 1 ? 1 : 0)) return 0;
+  uint32_t airtime = _radio->getEstAirtimeFor(packet->getRawLength());
+  return stretchForLoad(1000 + 6*airtime + _rng->nextInt(0, 3*airtime + 1), getChannelLoad());
+}
+#endif
+
 uint32_t Mesh::getCADFailRetryDelay() const {
   return _rng->nextInt(1, 4)*120;
 }
@@ -116,7 +127,7 @@ DispatcherAction Mesh::onRecvNative(Packet* pkt) {
   if (!is_next_hop) {        // is this the next hop passing on what we have sent?
     for (int i = 0; i < _mgr->getOutboundTotal(); i++) {
       Packet* q = _mgr->getOutboundByIdx(i);
-      if (q->sending_attempts == 0 || !pkt->isRetryMatch(q)) continue;
+      if (q->sending_attempts == 0 || !q->isRouteDirect() || !pkt->isRetryMatch(q)) continue;
       noteResendEcho(q);
       releasePacket(_mgr->removeOutboundByIdx(i));
       return ACTION_RELEASE;
@@ -639,13 +650,9 @@ direct_path_done:
 // Works before the duplicate check, which would discard this copy.
 void Mesh::cancelRedundantRelay(const Packet* pkt, int native_cost) {
 #ifdef NEIGHBOUR_MAPS
-  uint16_t len, q_len;
-  const uint8_t* id = pkt->getIdBytes(len);
   for (int i = 0; i < _mgr->getOutboundTotal(); i++) {
     Packet* q = _mgr->getOutboundByIdx(i);
-    if (!q->isRouteFlood() || q->getPathHashCount() == 0) continue;   // direct, or sent by this node
-    const uint8_t* q_id = q->getIdBytes(q_len);
-    if (q->getPayloadType() != pkt->getPayloadType() || q->getPayloadVer() != pkt->getPayloadVer() || q_len != len || memcmp(q_id, id, len) != 0) continue;
+    if (q->getPathHashCount() == 0 || q->sending_attempts > 0 || !q->isSameFlood(pkt)) continue;   // sent by this node, or relayed already
 
     noteSenders(q, pkt);
     q->_new_copy = true;
@@ -716,6 +723,12 @@ DispatcherAction Mesh::routeRecvPacket(Packet* packet) {
   if (packet->isRouteFlood() && !packet->isMarkedDoNotRetransmit()
     && n < 63 && (n + 1)*packet->getPathHashSize() <= MAX_PATH_SIZE   // count field is 6 bits: 64 would spill into hash size
     && allowPacketForward(packet)) {
+  #ifdef AUTO_FLOOD_LIMIT
+    if (isTooFarForLoad(packet, getChannelUse(), getFloodBusy())) {
+      n_over_limit++;
+      return ACTION_RELEASE;
+    }
+  #endif
     // append this node's hash to 'path'
   #ifdef NEIGHBOUR_MAPS
     noteSenders(packet, packet);

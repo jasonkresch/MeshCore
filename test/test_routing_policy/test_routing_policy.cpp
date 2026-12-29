@@ -53,6 +53,74 @@ TEST(FloodHopLimit, UnscopedAdvertIsAlsoDroppedAtHopZero) {
     EXPECT_FALSE(isFloodHopLimitExceeded(&scoped, 64, 0, 8));
 }
 
+// At this use of the channel, how many repeaters may a flood of this kind have crossed?
+static int reachOf(Packet pkt, float use, uint8_t busy = 60) {
+    int n = 0;
+    while (n < 63) {
+        pkt.setPathHashCount(n + 1);
+        if (isTooFarForLoad(&pkt, use, busy)) break;
+        n++;
+    }
+    return n;
+}
+
+static Packet makeAdvert(uint8_t node_type) {
+    auto p = makeFlood(ROUTE_TYPE_FLOOD, PAYLOAD_TYPE_ADVERT, 0);
+    memset(p.payload, 0, sizeof(p.payload));
+    p.payload[100] = 0x90 | node_type;
+    p.payload_len = 110;
+    return p;
+}
+
+TEST(AutomaticLimit, TheBusierTheShorter) {
+    const float use[] = {0, 0.1f, 0.19f, 0.29f, 0.59f, 0.89f};
+    const int group[] = {63, 18, 9, 6, 3, 2}, request[] = {63, 36, 18, 12, 6, 4}, message[] = {63, 54, 28, 18, 9, 6}, advert[] = {16, 4, 2, 1, 0, 0};
+    for (int i = 0; i < 6; i++) {
+        EXPECT_NEAR(group[i], reachOf(makeFlood(ROUTE_TYPE_FLOOD, PAYLOAD_TYPE_GRP_TXT, 0), use[i]), i == 1);
+        EXPECT_EQ(request[i], reachOf(makeFlood(ROUTE_TYPE_FLOOD, PAYLOAD_TYPE_REQ, 0), use[i]));
+        EXPECT_EQ(request[i], reachOf(makeFlood(ROUTE_TYPE_FLOOD, PAYLOAD_TYPE_ANON_REQ, 0), use[i]));
+        for (uint8_t type : {PAYLOAD_TYPE_TXT_MSG, PAYLOAD_TYPE_ACK, PAYLOAD_TYPE_PATH, PAYLOAD_TYPE_RESPONSE}) {
+            EXPECT_EQ(message[i], reachOf(makeFlood(ROUTE_TYPE_FLOOD, type, 0), use[i])) << "type=" << (int)type;
+        }
+        for (uint8_t node_type : {2, 3, 4}) EXPECT_EQ(advert[i], reachOf(makeAdvert(node_type), use[i]));      // repeater, room, sensor
+        EXPECT_EQ(reachOf(makeFlood(ROUTE_TYPE_FLOOD, PAYLOAD_TYPE_GRP_TXT, 0), use[i]), reachOf(makeAdvert(1), use[i]));   // a person
+    }
+}
+
+TEST(AutomaticLimit, WhoeverHearsTheSenderAlwaysPassesItOn) {
+    auto pkt = makeAdvert(2);
+    EXPECT_FALSE(isTooFarForLoad(&pkt, 1.0f, 10));
+    pkt.setPathHashCount(1);
+    EXPECT_TRUE(isTooFarForLoad(&pkt, 1.0f, 10));
+}
+
+TEST(AutomaticLimit, ZeroSwitchesItOff) {
+    EXPECT_EQ(63, reachOf(makeFlood(ROUTE_TYPE_FLOOD, PAYLOAD_TYPE_GRP_TXT, 0), 1.0f, 0));
+    EXPECT_EQ(63, reachOf(makeAdvert(2), 1.0f, 0));
+}
+
+TEST(AutomaticLimit, AGroupMessageCrossesAtLeastOneRepeater) {
+    EXPECT_EQ(1, reachOf(makeFlood(ROUTE_TYPE_FLOOD, PAYLOAD_TYPE_GRP_TXT, 0), 1.0f, 10));
+}
+
+TEST(AutomaticLimit, SeesTheKindOfAVersion2Packet) {
+    auto pkt = makeFlood(ROUTE_TYPE_FLOOD, PAYLOAD_TYPE_GRP_DATA, 0);
+    uint8_t sealed[60] = {0};
+    pkt.payload_len = mcv2::wrapCarrier(mcv2::MESSAGE, sealed, sizeof(sealed), pkt.payload);
+    EXPECT_EQ(9, reachOf(pkt, 0.59f));
+    pkt.payload_len = mcv2::wrapCarrier(mcv2::GROUP, sealed, sizeof(sealed), pkt.payload);
+    EXPECT_EQ(3, reachOf(pkt, 0.59f));
+
+    pkt.header = PAYLOAD_VER_2 << PH_VER_SHIFT | mcv2::MESSAGE << PH_TYPE_SHIFT | ROUTE_TYPE_FLOOD;
+    memset(pkt.payload, 0, sizeof(pkt.payload));
+    pkt.payload_len = 60;
+    EXPECT_EQ(9, reachOf(pkt, 0.59f));
+    pkt.header = PAYLOAD_VER_2 << PH_VER_SHIFT | mcv2::LOCAL << PH_TYPE_SHIFT | ROUTE_TYPE_FLOOD;     // counts its relays itself
+    EXPECT_EQ(63, reachOf(pkt, 0.59f));
+    pkt.header = PAYLOAD_VER_3 << PH_VER_SHIFT | ROUTE_TYPE_FLOOD;      // unknown, so it can wait
+    EXPECT_EQ(3, reachOf(pkt, 0.59f));
+}
+
 TEST(ReplyRoute, FloodRequestGetsAPathReturn) {
     EXPECT_EQ(REPLY_ROUTE_PATH_RETURN,
               chooseReplyRoute(true, false, false));

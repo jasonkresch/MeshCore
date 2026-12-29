@@ -67,14 +67,14 @@ jobs:
         flags: [""]
         include:
           - environment: RAK_4631_repeater_bridge_rs232_serial1      # not for the flasher, only to see that it builds
-            flags: -DADAPTIVE_RELAY -DNEIGHBOUR_MAPS -DRELAY_NEWER_VERSIONS -DCHANNEL_SENSING -DPRIVATE_FIRST
+            flags: -DADAPTIVE_RELAY -DNEIGHBOUR_MAPS -DRELAY_NEWER_VERSIONS -DCHANNEL_SENSING -DPRIVATE_FIRST -DFLOOD_RESEND -DAUTO_FLOOD_LIMIT
     steps:
       - uses: actions/checkout@v6
       - uses: ./.github/actions/setup-build-environment
 
       - name: Build
         env:
-          FIRMWARE_VERSION: v1.19.0-v2test5
+          FIRMWARE_VERSION: v1.19.0-v2test6
           PLATFORMIO_BUILD_FLAGS: -fstack-usage ${{ matrix.flags }}
         run: |
           mkdir -p out

@@ -42,6 +42,13 @@ struct Edges {
     bool isSendComplete() override { return !busy; }
     void onSendFinished() override {}
     bool isInRecvMode() const override { return !busy; }
+  #ifdef AUTO_FLOOD_LIMIT
+    int packets = 0, signals = 0, sensed = 0;         // percent of the time that others use the channel
+    uint8_t senseChannel() override {
+      int at = sensed++ * 37 % 100;
+      return at < packets ? CHANNEL_PACKET : at < packets + signals ? CHANNEL_SIGNAL : CHANNEL_QUIET;
+    }
+  #endif
   } radio;
   struct : mesh::MillisecondClock {
     unsigned long now = 1000;
@@ -118,6 +125,15 @@ struct Node : Edges, BaseChatMesh {
   uint32_t getDirectRetransmitDelay(const mesh::Packet* p) override { return 200; }
 
   ContactInfo* find(const uint8_t* key) { return lookupContactByPubKey(key, PUB_KEY_SIZE); }
+#ifdef FLOOD_RESEND
+  bool resending = true;
+  bool isResendingFloods() const override { return resending; }
+#endif
+#ifdef AUTO_FLOOD_LIMIT
+  int flood_busy = 0;
+  uint8_t getFloodBusy() const override { return flood_busy; }
+  using Mesh::n_over_limit;
+#endif
 
 #ifdef NEIGHBOUR_MAPS
   // as in examples/simple_repeater
@@ -288,6 +304,15 @@ API void node_repeater_flood(Node* n, const char* name) {
   uint8_t len = builder.encodeTo(data);
   n->sendFlood(n->createAdvert(n->self_id, data, len), (uint32_t)0, 2);
 }
+#endif
+#ifdef FLOOD_RESEND
+API void node_set_resending(Node* n, int on) { n->resending = on; }
+API int node_resent(Node* n) { return n->getNumResentFlood(); }
+#endif
+#ifdef AUTO_FLOOD_LIMIT
+API void node_set_channel(Node* n, int packets, int signals, int flood_busy) { n->Edges::radio.packets = packets; n->Edges::radio.signals = signals; n->flood_busy = flood_busy; }
+API int node_channel_use(Node* n) { return (int)(n->getChannelUse() * 100 + .5f); }
+API int node_over_limit(Node* n) { return n->n_over_limit; }
 #endif
 API int node_event(Node* n, char* dest) {
   if (n->events.empty()) return 0;
