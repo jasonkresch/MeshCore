@@ -85,6 +85,9 @@ public:
   uint8_t relay_cancel = 0;     // for ADAPTIVE_RELAY, RELAY_CANCEL_*
   uint8_t maps_off = 0;         // for NEIGHBOUR_MAPS (boolean)
   uint8_t manual_timing = 0;    // for ADAPTIVE_RELAY (boolean): use txdelay and rxdelay
+  uint8_t flood_resend_off = 0; // for FLOOD_RESEND (boolean)
+  uint8_t flood_auto_off = 0;   // for AUTO_FLOOD_LIMIT (boolean)
+  uint8_t flood_busy = 60;      // ... at this use of the channel (percent), a group message may have crossed 3 repeaters
   uint8_t v2_native_off = 0;    // for V2_NATIVE (boolean): take no part in sending version 2 as such
   uint8_t defaults_ver = 0;     // see CommonCLI::updateDefaults()
   uint8_t max_resend_attempts; // 0 = disabled, 1-3, default 2 (repeated sending)
@@ -239,6 +242,9 @@ private:
       def("cancel", _parent->relay_cancel);
       def("maps_off", _parent->maps_off);
       def("manual", _parent->manual_timing);
+      def("f_res_off", _parent->flood_resend_off);
+      def("f_auto_off", _parent->flood_auto_off);
+      def("f_busy", _parent->flood_busy);
       def("v2_nat_off", _parent->v2_native_off);
     }
   public:
@@ -325,6 +331,9 @@ public:
   // Appends the resend-ratio suffix (", resends N/M (P%)") to the max.resend get-reply. Default is a
   // no-op so wrappers without Dispatcher access keep the plain "> N" reply.
   virtual void formatResendRatioReply(char *reply) { }
+  // Append what has come of 'flood.resend' and 'flood.auto', if anything
+  virtual void formatFloodResendReply(char *reply) { }
+  virtual void formatFloodAutoReply(char *reply) { }
   virtual mesh::LocalIdentity& getSelfId() = 0;
   virtual void saveIdentity(const mesh::LocalIdentity& new_id) = 0;
   virtual void clearStats() = 0;

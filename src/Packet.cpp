@@ -19,6 +19,7 @@ Packet::Packet() {
   final_hop_ack_resend = false;
   _detours = 0;
   _wants_detour = false;
+  _passed_on = false;
 #ifdef NEIGHBOUR_MAPS
   _num_senders = _num_maybe_senders = _priority = 0;
   _from_known = _new_copy = _waited_again = false;

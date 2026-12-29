@@ -80,6 +80,9 @@ public:
   void formatStatsReply(char *reply) override;
   void formatRadioStatsReply(char *reply) override;
   void formatPacketStatsReply(char *reply) override;
+#ifdef FLOOD_RESEND
+  void formatFloodResendReply(char *reply) override { sprintf(reply, ", %lu sent again", (unsigned long)getNumResentFlood()); }
+#endif
   mesh::LocalIdentity& getSelfId() override { return self_id; }
   void saveIdentity(const mesh::LocalIdentity& new_id) override;
   void clearStats() override { }
@@ -134,6 +137,9 @@ protected:
   int getInterferenceThreshold() const override;
   bool getCADEnabled() const override;
   int getAGCResetInterval() const override;
+#ifdef FLOOD_RESEND
+  bool isResendingFloods() const override { return !_prefs.flood_resend_off; }
+#endif
   mesh::DispatcherAction onRecvPacket(mesh::Packet* pkt) override;
   uint8_t getMaxResendAttempts() const override { return _prefs.max_resend_attempts; }
   void onAnonDataRecv(mesh::Packet* packet, const uint8_t* secret, const mesh::Identity& sender, uint8_t* data, size_t len) override;

@@ -11,7 +11,7 @@
 #endif
 
 #ifndef FIRMWARE_VERSION
-#define FIRMWARE_VERSION "v1.19.0-v2test5"
+#define FIRMWARE_VERSION "v1.19.0-v2test6"
 #endif
 
 #if defined(NRF52_PLATFORM) || defined(STM32_PLATFORM)
@@ -128,6 +128,9 @@ protected:
   uint32_t getDirectRetransmitDelay(const mesh::Packet *packet) override;
   uint8_t getExtraAckTransmitCount() const override;
   uint8_t getMaxResendAttempts() const override { return _prefs.max_resend_attempts; }
+#ifdef FLOOD_RESEND
+  bool isResendingFloods() const override { return !_prefs.flood_resend_off; }
+#endif
   bool filterRecvFloodPacket(mesh::Packet* packet) override;
   bool allowPacketForward(const mesh::Packet* packet) override;
 

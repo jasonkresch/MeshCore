@@ -602,6 +602,27 @@ void CommonCLI::handleSetCmd(uint32_t sender_timestamp, char* command, char* rep
     savePrefs();
     strcpy(reply, "OK");
 #endif
+#ifdef FLOOD_RESEND
+  } else if (strcmp(config, "flood.resend on") == 0 || strcmp(config, "flood.resend off") == 0) {
+    _prefs->flood_resend_off = config[14] == 'f';
+    savePrefs();
+    strcpy(reply, "OK");
+#endif
+#ifdef AUTO_FLOOD_LIMIT
+  } else if (strcmp(config, "flood.auto on") == 0 || strcmp(config, "flood.auto off") == 0) {
+    _prefs->flood_auto_off = config[12] == 'f';
+    savePrefs();
+    strcpy(reply, "OK");
+  } else if (memcmp(config, "flood.busy ", 11) == 0) {
+    int percent = atoi(&config[11]);
+    if (percent >= 10 && percent <= 100) {
+      _prefs->flood_busy = percent;
+      savePrefs();
+      strcpy(reply, "OK");
+    } else {
+      strcpy(reply, "Error, must be 10-100 (percent)");
+    }
+#endif
   } else if (memcmp(config, "flood.max.unscoped ", 19) == 0) {
     uint8_t m = atoi(&config[19]);
     if (m <= 64) {
@@ -804,6 +825,18 @@ void CommonCLI::handleGetCmd(uint32_t sender_timestamp, char* command, char* rep
       : sprintf(reply, "> height not stated");
     int gain = AdvertAntenna::getGain(f);
     if (gain < 0) strcpy(&reply[len], ", gain not stated"); else sprintf(&reply[len], ", %d dBi%s", gain, gain == 10 ? " or more" : "");
+#endif
+#ifdef FLOOD_RESEND
+  } else if (strcmp(config, "flood.resend") == 0) {
+    sprintf(reply, "> %s", _prefs->flood_resend_off ? "off" : "on");
+    _callbacks->formatFloodResendReply(reply + strlen(reply));
+#endif
+#ifdef AUTO_FLOOD_LIMIT
+  } else if (strcmp(config, "flood.auto") == 0) {
+    sprintf(reply, "> %s", _prefs->flood_auto_off ? "off" : "on");
+    _callbacks->formatFloodAutoReply(reply + strlen(reply));
+  } else if (strcmp(config, "flood.busy") == 0) {
+    sprintf(reply, "> %d", (uint32_t)_prefs->flood_busy);
 #endif
   } else if (memcmp(config, "flood.max.advert", 16) == 0) {
     sprintf(reply, "> %d", (uint32_t)_prefs->flood_max_advert);

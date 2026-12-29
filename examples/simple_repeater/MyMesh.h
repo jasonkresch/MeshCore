@@ -81,7 +81,7 @@ struct NeighbourInfo {
 #endif
 
 #ifndef FIRMWARE_VERSION
-  #define FIRMWARE_VERSION   "v1.19.0-v2test5"
+  #define FIRMWARE_VERSION   "v1.19.0-v2test6"
 #endif
 
 #define PACKET_LOG_FILE  "/packet_log"
@@ -199,6 +199,12 @@ protected:
 #ifdef RELAY_NEWER_VERSIONS
   bool isRelayingNewerVersions() const override { return !_prefs.disable_fwd; }
 #endif
+#ifdef FLOOD_RESEND
+  bool isResendingFloods() const override { return !_prefs.flood_resend_off; }
+#endif
+#ifdef AUTO_FLOOD_LIMIT
+  uint8_t getFloodBusy() const override { return _prefs.flood_auto_off ? 0 : _prefs.flood_busy; }
+#endif
   int getAGCResetInterval() const override {
     return ((int)_prefs.agc_reset_interval) * 4000;   // milliseconds
   }
@@ -277,6 +283,12 @@ public:
   void formatRadioStatsReply(char *reply) override;
   void formatPacketStatsReply(char *reply) override;
   void formatResendRatioReply(char *reply) override;
+#ifdef FLOOD_RESEND
+  void formatFloodResendReply(char *reply) override { sprintf(reply, ", %lu sent again", (unsigned long)getNumResentFlood()); }
+#endif
+#ifdef AUTO_FLOOD_LIMIT
+  void formatFloodAutoReply(char *reply) override { StatsFormatHelper::formatFloodLimit(reply, getChannelUse(), _prefs.flood_busy, n_over_limit); }
+#endif
   void startRegionsLoad() override;
   bool saveRegions() override;
   void onDefaultRegionChanged(const RegionEntry* r) override;

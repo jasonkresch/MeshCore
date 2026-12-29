@@ -24,7 +24,7 @@ namespace mesh {
 void Dispatcher::begin() {
   n_sent_flood = n_sent_direct = 0;
   n_recv_flood = n_recv_direct = 0;
-  n_resent_direct = 0;
+  n_resent_direct = n_resent_flood = 0;
   _err_flags = 0;
   radio_nonrx_start = _ms->getMillis();
   memset(_resend_feedback, 0, sizeof(_resend_feedback));
@@ -70,6 +70,32 @@ void Dispatcher::addChannelLoad(uint32_t air_time) {
   last_load_update = _ms->getMillis();
 }
 
+#ifdef AUTO_FLOOD_LIMIT
+#ifndef CHANNEL_SENSE_INTERVAL
+  #define CHANNEL_SENSE_INTERVAL   200    // millis
+#endif
+
+// Listens five times a second.  Counting packets is not enough: on a busy channel, many of them destroy each other.
+void Dispatcher::senseChannel() {
+  unsigned long now = _ms->getMillis();
+  uint32_t elapsed = now - last_sensed;
+  if (elapsed < CHANNEL_SENSE_INTERVAL) return;
+  last_sensed = now;
+  uint8_t found = outbound ? CHANNEL_PACKET : _radio->senseChannel();
+  // After a long gap, this device was asleep.  What it has found now says little about that time.
+  float fresh = 1.0f - expf(-(float)(elapsed > 5*CHANNEL_SENSE_INTERVAL ? CHANNEL_SENSE_INTERVAL : elapsed) / 60000.0f), keep = expf(-(float)elapsed / 60000.0f);
+  use_packets = use_packets * keep + (found == CHANNEL_PACKET ? fresh : 0);
+  use_signals = use_signals * keep + (found == CHANNEL_SIGNAL ? fresh : 0);
+}
+
+// Signals that are not recognised as LoRa count only as much as those that are.  So on a channel with constant interference, floods do
+// not stay here for that reason alone.
+float Dispatcher::getChannelUse() const {
+  float use = use_packets + (use_signals < use_packets ? use_signals : use_packets), heard = getChannelLoad();
+  return heard > use ? heard : use;
+}
+#endif
+
 int Dispatcher::calcRxDelay(float score, uint32_t air_time) const {
   return (int) ((pow(10, 0.85f - score) - 1.0) * air_time);
 }
@@ -88,6 +114,9 @@ void Dispatcher::loop() {
     next_floor_calib_time = futureMillis(NOISE_FLOOR_CALIB_INTERVAL);
   }
   _radio->loop();
+#ifdef AUTO_FLOOD_LIMIT
+  senseChannel();
+#endif
 
   // check for radio 'stuck' in mode other than Rx
   bool is_recv = _radio->isInRecvMode();
@@ -127,6 +156,7 @@ void Dispatcher::loop() {
       logTx(outbound, 2 + outbound->getPathByteLen() + outbound->payload_len);
       if (outbound->isRouteFlood()) {
         n_sent_flood++;
+        if (outbound->sending_attempts > 0) n_resent_flood++;
       } else {
         n_sent_direct++;
         if (outbound->sending_attempts > 0) {
@@ -264,6 +294,9 @@ void Dispatcher::checkRecv() {
 
     if (pkt->isRouteFlood()) {
       n_recv_flood++;
+    #ifdef FLOOD_RESEND
+      if (pkt->getPathHashCount() > 0) noteFloodPassedOn(pkt);     // now, and not after the delay below
+    #endif
 
       int _delay = calcRxDelay(score, air_time);
       if (_delay < 50) {
@@ -520,6 +553,16 @@ bool Dispatcher::resendPacket(mesh::Packet *packet) {
     return false;
   }
 
+#ifdef FLOOD_RESEND
+  if (packet->isRouteFlood()) {
+    uint32_t wait = packet->_passed_on ? 0 : getFloodResendDelay(packet);
+    if (wait == 0) return false;
+    packet->sending_attempts++;
+    _mgr->queueOutbound(packet, isUrgentFlood(packet) ? 1 : 3, futureMillis((int)wait));     // see noteFloodPassedOn()
+    return true;
+  }
+#endif
+
   // prepare error correction via potential retransmit:
   // re-send only direct routed packets that carry at least one relay hash, so that a
   // downstream relay's forward can be overheard to cancel this re-send.
@@ -564,6 +607,19 @@ bool Dispatcher::resendPacket(mesh::Packet *packet) {
 
   return false;
 }
+
+#ifdef FLOOD_RESEND
+// A repeater has sent this flood.  If it is also one of ours, it has got through, and need not be sent once more.
+void Dispatcher::noteFloodPassedOn(const Packet* copy) {
+  for (int i = 0; i < _mgr->getOutboundTotal(); i++) {
+    Packet* q = _mgr->getOutboundByIdx(i);
+    if (!copy->isSameFlood(q)) continue;
+    q->_passed_on = true;
+    if (q->sending_attempts > 0) releasePacket(_mgr->removeOutboundByIdx(i));
+    return;
+  }
+}
+#endif
 
 // The next hop of a direct-routed packet, as a prefix of its public key. Returns false if there is
 // none (zero-hop, final hop). path[] holds the remaining relay hashes, except for TRACE: there it

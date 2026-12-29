@@ -80,6 +80,17 @@ Since version 1.18 meshcore companion radio firmware has a CLI interface, which 
 
 ---
 
+#### View or change whether a flood is sent again if it seems to be lost at its start
+**Usage:**
+- `get flood.resend`
+- `set flood.resend <on|off>`
+
+**Default:** `on`
+
+**Note:** If this node hears no repeater passing on a message that it has flooded, it sends the same packet again after about 5 seconds, at most twice. Radios that already have the packet ignore the copy. `get` also tells how often this has happened. Where there is no repeater at all, every flood is sent three times.
+
+---
+
 #### View or change whether this node tells its home repeater
 **Usage:**
 - `get home.repeater`

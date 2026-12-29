@@ -142,6 +142,9 @@ class World:
     def settle(self):
         self.run(20000)
 
+    def fw_queue_empty(self):
+        return all(n.fw.node_queue(n.h) == 0 for n in self.nodes)
+
     def skip(self, seconds):        # only the clocks go on
         self.offset += seconds
 
@@ -740,6 +743,102 @@ def main():
     for f in recorded: w.inject(b, f); w.run(40)
     w.settle()
     check(b.texts() == [] and b.take("notice") == [], "recordings from all epochs are ignored, without a false alarm")
+
+    print("a flood that is lost at its start")
+    def line(*fws, person=new, other=new):
+        """alice - r0 - r1 - ... - bob, who have a group channel in common"""
+        w = World()
+        a, b = Node(w, person, "alice", 1), Node(w, other, "bob", 2)
+        r = [Node(w, f, "relay%d" % i, 100 + i, relay=True) for i, f in enumerate(fws)]
+        w.add(a, b, *r); w.chain(a, *r, b)
+        for n in (a, b): n.fw.node_add_channel(n.h, 0, b"0123456789abcdef", b"test")
+        return w, a, b, r
+    def losing(w, sender, receiver, count):
+        """The first frames from one to the other get lost"""
+        lost = []
+        w.drop = lambda s, x, f: s is sender and x is receiver and len(lost) < count and (lost.append(f) or True)
+        return lost
+    def say(w, a, b, text="hello all"):
+        w.air.clear()
+        a.fw.node_send_group(a.h, a.name.encode(), text.encode()); w.run(60000)
+        return b.take("group"), [s for _, s, _ in w.air]
+
+    for person, middle in ((old, new), (new, new), (new, old)):
+        w, a, b, r = line(middle, middle, person=person)
+        losing(w, a, r[0], 1)
+        got, sent = say(w, a, b)
+        if person is old: check(got == [], "from %s: nobody hears of it" % person.name, got)
+        else: check(got == ["alice: hello all"] and sent == ["alice", "alice", "relay0", "relay1"], "from new, over %s: is sent once more, and arrives" % middle.name, (got, sent))
+    w, a, b, r = line(new, new)
+    losing(w, a, r[0], 9)
+    got, sent = say(w, a, b)
+    check(sent == ["alice"] * 3, "at most twice more", sent)
+    times = [t for t, _, _ in w.air]
+    check(all(1500 < y - x < 6000 for x, y in zip(times, times[1:])), "after a few seconds", times)
+    w, a, b, r = line(new, new)
+    got, sent = say(w, a, b)
+    check(got == ["alice: hello all"] and sent == ["alice", "relay0", "relay1"], "and not at all if a repeater is heard", (got, sent))
+    for second in (new, old):
+        w, a, b, r = line(new, second, new)
+        losing(w, r[0], r[1], 1)
+        got, sent = say(w, a, b)
+        check(got == ["alice: hello all"] and sent == ["alice", "relay0", "relay0", "relay1", "relay2"], "the first repeater does the same for %s" % second.name, (got, sent))
+    w, a, b, r = line(new, new, new)
+    losing(w, r[1], r[2], 1)
+    got, sent = say(w, a, b)
+    check(got == [] and sent == ["alice", "relay0", "relay1"], "the second one does not", (got, sent))
+    w, a, b, r = line(new, new)
+    a.fw.node_set_resending(a.h, 0); losing(w, a, r[0], 1)
+    got, sent = say(w, a, b)
+    check(got == [] and sent == ["alice"], "nor does anybody who has switched it off", (got, sent))
+    for other in (new, old, oldest):
+        w, a, b, r = line(other=other)
+        got, sent = say(w, a, b)
+        check(got == ["alice: hello all"] and sent == ["alice"] * 3, "without any repeater, %s shows it once" % other.name, (got, sent))
+    for other in (new, old):          # private messages, version 2 and version 1
+        w, a, b, r = line(new, new, other=other)
+        a.advert(); w.settle(); b.advert(); w.settle()
+        lost = losing(w, a, r[0], 1)
+        ack = a.send(b, "private")[1]; w.run(20000)
+        check(len(lost) == 1 and [t for _, _, t in b.texts()] == ["private"] and ack in a.log, "a private message to %s arrives at the first attempt" % other.name)
+        check(w.fw_queue_empty(), "and nothing is left in the queues")
+
+    print("the automatic limit for floods")
+    def busy_line(use, floods=60, signals=0, n=12, fw=new):
+        w, a, b, r = line(*[fw] * n)
+        for x in r:
+            if fw is new: x.fw.node_set_channel(x.h, use, signals, floods)
+        w.run(400000, step=200)       # until all have measured it
+        return w, a, b, r
+    def reach(w, kind):
+        return max([int(s[5:]) + 1 for _, s, f in w.air if s.startswith("relay") and body(f)[0] in kind] or [0])
+    for use, group, advert in ((0, 12, 12), (19, 10, 3), (27, 7, 2), (55, 4, 1), (80, 3, 1)):
+        w, a, b, r = busy_line(use)
+        measured = [x.fw.node_channel_use(x.h) for x in r]
+        check(all(abs(m - use) <= 3 for m in measured), "%d%%: measured" % use, measured)
+        w.air.clear(); say(w, a, b); got = reach(w, (5,))
+        check(got == group, "%d%%: a group message is relayed by %d repeaters" % (use, group), got)
+        w.air.clear(); r[0].fw.node_repeater_flood(r[0].h, b"relay0"); w.run(60000); got = reach(w, (4,)) - 1
+        check(got == min(advert, 11), "%d%%: a repeater's advert by %d" % (use, advert), got)
+    check(sum(x.fw.node_over_limit(x.h) for x in r) == 2, "both are counted", [x.fw.node_over_limit(x.h) for x in r])
+    w, a, b, r = busy_line(55)
+    a.advert(); w.run(60000); got = reach(w, (4,))
+    check(got == 4, "55%: the advert of a person, who sends it by hand, goes as far as a group message", got)
+    w, a, b, r = busy_line(0)
+    a.advert(); w.run(60000); b.advert(); w.run(60000)
+    for x in r: x.fw.node_set_channel(x.h, 55, 0, 60)
+    w.run(400000, step=200); w.air.clear()
+    a.send(b, "private"); w.run(60000); got = reach(w, (6,))
+    check(got == 10, "55%: a private message by 10", got)
+    w, a, b, r = busy_line(90, floods=0)
+    say(w, a, b); check(reach(w, (5,)) == 12, "switched off: by all 12", reach(w, (5,)))
+    w, a, b, r = busy_line(5, signals=95)
+    check(r[0].fw.node_channel_use(r[0].h) in (9, 10, 11), "constant interference counts only as much as the packets", r[0].fw.node_channel_use(r[0].h))
+    w, a, b, r = busy_line(40, signals=30)
+    check(abs(r[0].fw.node_channel_use(r[0].h) - 70) <= 3, "packets on top of each other count in full", r[0].fw.node_channel_use(r[0].h))
+    w.run(3600000, step=60000)        # asleep most of the time
+    got = r[0].fw.node_channel_use(r[0].h)
+    check(got <= 1, "a device that sleeps, and wakes up once a minute, does not think that the channel is busy", got)
 
     print("native version 2")
     AUTO, CARRIED, NATIVE = 0, 1, 2         # the first flood of a message

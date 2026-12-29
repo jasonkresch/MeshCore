@@ -63,6 +63,9 @@ public:
 #ifdef TELL_HOME_REPEATER
   uint8_t home_repeater_off = 0;     // do not tell the best repeater that we depend on it
 #endif
+#ifdef FLOOD_RESEND
+  uint8_t flood_resend_off = 0;
+#endif
   uint8_t defaults_ver = 0;          // see DataStore::loadPrefs()
   uint8_t max_resend_attempts; // 0 = disabled, 1-3, default 2 (repeated sending)
 #ifdef ENABLE_WIFI_INTERFACE
@@ -252,6 +255,9 @@ private:
 #endif
 #ifdef TELL_HOME_REPEATER
       def("home_off", _parent->home_repeater_off);
+#endif
+#ifdef FLOOD_RESEND
+      def("f_res_off", _parent->flood_resend_off);
 #endif
       def("defaults", _parent->defaults_ver);
     }

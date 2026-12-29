@@ -124,6 +124,35 @@ inline uint32_t groupRelayDropPerMille(float load) {
 }
 
 /**
+ * \brief  The automatic limit for floods: the busier the channel, the fewer repeaters a flood may have crossed.
+ * \param  use           share of the last minute in which the channel was in use, 0..1
+ * \param  busy_percent  the use at which a group message may have crossed 3 repeaters
+ * \returns  the number for group messages
+ */
+inline float floodReach(float use, uint8_t busy_percent) {
+  float reach = use > 0 ? 3 * (busy_percent / 100.0f) / use : 64;
+  return reach < 1 ? 1 : reach > 64 ? 64 : reach;
+}
+
+/**
+ * \returns  true if this flood has come from so far away that it should not be passed on
+ */
+inline bool isTooFarForLoad(const Packet* packet, float use, uint8_t busy_percent) {
+  uint8_t hops = packet->getPathHashCount();
+  if (busy_percent == 0 || hops == 0 || isV2(packet, mcv2::LOCAL)) return false;     // nobody else may have heard the sender.  Local floods have a limit of their own
+  float reach = floodReach(use, busy_percent);
+  if (isUrgentFlood(packet)) {      // once it has arrived, others can take the same route.  If it does not, it is sent again
+    bool request = packet->getPayloadVer() == PAYLOAD_VER_1 && (packet->getPayloadType() == PAYLOAD_TYPE_REQ || packet->getPayloadType() == PAYLOAD_TYPE_ANON_REQ);
+    reach *= request ? 2 : 3;
+  } else if (packet->getPayloadType() == PAYLOAD_TYPE_ADVERT && packet->getPayloadVer() == PAYLOAD_VER_1) {
+    const int at = PUB_KEY_SIZE + 4 + SIGNATURE_SIZE;
+    bool person = packet->payload_len > at && (packet->payload[at] & 0x0F) == 1;     // ADV_TYPE_CHAT.  They are sent by hand
+    if (!person) reach /= 4;
+  }
+  return hops > reach;
+}
+
+/**
  * \brief  Which transport scope a flooded reply should be sent with.
  */
 enum ReplyScope : uint8_t {

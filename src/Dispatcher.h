@@ -16,6 +16,11 @@ public:
   virtual unsigned long getMillis() = 0;
 };
 
+// What a radio finds when it listens to the channel, see Radio::senseChannel()
+#define CHANNEL_QUIET     0
+#define CHANNEL_PACKET    1    // it is receiving something, even if that cannot be decoded in the end
+#define CHANNEL_SIGNAL    2    // only power: packets on top of each other, or something that is not LoRa
+
 /**
  * \brief  Abstraction of this device's packet radio.
 */
@@ -75,6 +80,12 @@ public:
    * \returns  true if the radio is currently mid-receive of a packet.
   */
   virtual bool isReceiving() { return false; }
+
+  /**
+   * \brief  Listens to the channel without disturbing the reception, so without CAD.
+   * \returns  one of CHANNEL_*.  A radio that cannot do this says CHANNEL_QUIET, and then only the packets heard are counted
+  */
+  virtual uint8_t senseChannel() { return CHANNEL_QUIET; }
 
   virtual float getLastRSSI() const { return 0; }
   virtual float getLastSNR() const { return 0; }
@@ -227,11 +238,14 @@ class Dispatcher {
   uint32_t n_sent_flood, n_sent_direct;
   uint32_t n_recv_flood, n_recv_direct;
   uint32_t n_resent_direct;  // subset of n_sent_direct that were resend TXs (sending_attempts>0)
+  uint32_t n_resent_flood;   // the same for n_sent_flood, see getFloodResendDelay()
   unsigned long tx_budget_ms;
   float tx_budget_carry;
   unsigned long last_budget_update;
   float channel_load;
   unsigned long last_load_update;
+  float use_packets, use_signals;    // see getChannelUse()
+  unsigned long last_sensed;
   unsigned long duty_cycle_window_ms;
 
   // Per-next-hop echo feedback, see RESEND_FEEDBACK_*.
@@ -248,6 +262,8 @@ class Dispatcher {
   void updateTxBudget();
   void clearCadBusy() { cad_busy_start = 0; cad_busy_pkt = NULL; }
   void addChannelLoad(uint32_t air_time);
+  void senseChannel();
+  void noteFloodPassedOn(const Packet* copy);
 
 protected:
   PacketManager* _mgr;
@@ -271,6 +287,8 @@ protected:
     last_budget_update = 0;
     channel_load = 0;
     last_load_update = 0;
+    use_packets = use_signals = 0;
+    last_sensed = 0;
     duty_cycle_window_ms = 3600000;
     memset(_resend_feedback, 0, sizeof(_resend_feedback));
   }
@@ -327,6 +345,12 @@ protected:
    * \returns  how long to wait once more (millis), or 0 to send it now
    */
   virtual uint32_t getSecondWait(const Packet* relay) { return 0; }
+
+  /**
+   * \brief  A flood has been sent, and no repeater has been heard passing it on so far.
+   * \returns  how long to listen (millis) before sending it once more, or 0 to leave it at that
+   */
+  virtual uint32_t getFloodResendDelay(const Packet* packet) { return 0; }
   bool settleBeforeSend(Packet* pending, uint32_t now);
 
   // Per-next-hop echo feedback (see RESEND_FEEDBACK_*). noteResendTransmitted() is called when a
@@ -366,6 +390,9 @@ public:
   unsigned long getReceiveAirTime() const {return rx_air_time; }
   unsigned long getRemainingTxBudget() const { return tx_budget_ms; }
   float getChannelLoad() const;   // share of about the last minute filled by packets heard, 0..1
+#ifdef AUTO_FLOOD_LIMIT
+  float getChannelUse() const;    // ... by anything at all, our own packets and collisions included
+#endif
   uint32_t getNumSentFlood() const { return n_sent_flood; }
   uint32_t getNumSentDirect() const { return n_sent_direct; }
   uint32_t getNumRecvFlood() const { return n_recv_flood; }
@@ -374,8 +401,9 @@ public:
   // re-sends rather than first/forward sends. Reported as n_resends / n_sent_direct. Last-hop TRACE
   // forwards are flagged no_retry (Mesh.cpp) and count as first sends.
   uint32_t getNumResentDirect() const { return n_resent_direct; }
+  uint32_t getNumResentFlood() const { return n_resent_flood; }
   void resetStats() {
-    n_sent_flood = n_sent_direct = n_recv_flood = n_recv_direct = n_resent_direct = 0;
+    n_sent_flood = n_sent_direct = n_recv_flood = n_recv_direct = n_resent_direct = n_resent_flood = 0;
     _err_flags = 0;
   }
 
