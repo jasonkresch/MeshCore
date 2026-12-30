@@ -20,17 +20,6 @@ static Bytes unhex(const std::string& s) {
   return b;
 }
 
-static void sivCtr(const uint8_t* key, const uint8_t* v, uint8_t* out, const uint8_t* in, size_t len) {
-  uint8_t start[16];
-  memcpy(start, v, 16);
-  start[8] &= 0x7f;
-  start[12] &= 0x7f;
-  CTR<AES128> cipher;
-  cipher.setKey(key, 16);
-  cipher.setIV(start, 16);
-  cipher.encrypt(out, in, len);
-}
-
 static void wycheproof(const char* file) {
   std::ifstream in(file);
   std::string line;
@@ -42,24 +31,14 @@ static void wycheproof(const char* file) {
     std::vector<std::string> w;
     for (std::string x; words >> x;) w.push_back(x);
     bool valid = w[1] == "valid", ok = false;
-    if (w[0] == "cmac") {
+    if (w[0] == "hmac") {     // the library's HMAC, with keys of any length, and tags that may be cut short
       Bytes key = unhex(w[2]), msg = unhex(w[3]), tag = unhex(w[4]);
-      uint8_t out[16];
-      AES128 aes;
-      aes.setKey(key.data(), 16);
-      detail::cmac(aes, out, msg.data(), msg.size());
-      ok = secure_compare(out, tag.data(), 16) == valid;
-    } else if (w[0] == "siv") {     // all of RFC 5297: our S2V, and the library's CTR started as the RFC says
-      Bytes key = unhex(w[2]), assoc = unhex(w[3]), msg = unhex(w[4]), ct = unhex(w[5]), text(ct.size() - 16), out(16 + msg.size());
-      uint8_t v[16];
-      sivCtr(&key[16], ct.data(), text.data(), &ct[16], text.size());
-      detail::s2v(key.data(), v, assoc.data(), assoc.size(), text.data(), text.size());
-      ok = secure_compare(v, ct.data(), 16) == valid;
-      if (valid) {
-        detail::s2v(key.data(), out.data(), assoc.data(), assoc.size(), msg.data(), msg.size());
-        sivCtr(&key[16], out.data(), &out[16], msg.data(), msg.size());
-        ok = ok && out == ct && text == msg;
-      }
+      uint8_t out[32];
+      SHA256 sha;
+      sha.resetHMAC(key.data(), key.size());
+      sha.update(msg.data(), msg.size());
+      sha.finalizeHMAC(key.data(), key.size(), out, sizeof(out));
+      ok = (tag.size() <= 32 && secure_compare(out, tag.data(), tag.size())) == valid;
     } else if (w[0] == "hkdf") {
       Bytes secret = unhex(w[2]), salt = unhex(w[3]), info = unhex(w[4]), okm = unhex(w[6]), out(okm.size());
       HKDF<SHA256> kdf;
@@ -166,7 +145,7 @@ static void misuse() {
   for (int n = 0; n <= OVERHEAD; n++) short_ok = short_ok && open(k, MESSAGE, sealed, n, counter, text) == 0;
   check(short_ok && open(k, MESSAGE, sealed, OVERHEAD + MAX_TEXT + 1, counter, text) == 0, "impossible lengths: refused");
 
-  // SIV's promise: a counter used twice shows only whether the texts are the same
+  // What the SIV method promises: a counter used twice shows only whether the texts are the same
   uint8_t one[64], two[64], three[64];
   seal(k, MESSAGE, b, a, 9, (const uint8_t*)"\0same text here..", 17, one);
   seal(k, MESSAGE, b, a, 9, (const uint8_t*)"\0same text here..", 17, two);
@@ -177,8 +156,8 @@ static void misuse() {
 }
 
 int main(int, char** argv) {
-  check(detail::testCmac(), "self-test: CMAC, RFC 4493");
-  check(detail::testSiv(), "self-test: SIV, RFC 5297");
+  check(detail::testHmac(), "self-test: HMAC-SHA256, RFC 4231");
+  check(detail::testCtr(), "self-test: AES-CTR, NIST SP 800-38A");
   check(detail::testHkdf(), "self-test: HKDF, RFC 5869");
   check(detail::testRenewal(), "self-test: X25519, RFC 7748");
   check(detail::testSealed(), "self-test: a whole message");
