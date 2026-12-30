@@ -51,11 +51,8 @@ int Mesh::searchChannelsByHash(const uint8_t* hash, GroupChannel channels[], int
 }
 
 DispatcherAction Mesh::relayNewerVersion(Packet* pkt) {
-  // Nobody can tell what these are, so they may only take a tenth of the airtime
-  uint32_t now = _ms->getMillis();
-  unknown_load *= expf(-(float)(now - last_unknown) / 60000.0f);
-  last_unknown = now;
-  if (unknown_load > 0.1f) return ACTION_RELEASE;
+  // Floods of an unknown version are treated like group messages: flood.max applies, and so does the automatic limit.  Nothing else
+  // is needed.  Repeaters cannot read version 1 floods either.
   // Uses only the route, which keeps the same layout in every version.  Repeats are recognised by the last 8 bytes, see
   // Packet::getIdBytes(): a node that does know the version may have updated what comes before them.
   if (pkt->isRouteFlood()) {
@@ -63,14 +60,12 @@ DispatcherAction Mesh::relayNewerVersion(Packet* pkt) {
     cancelRedundantRelay(pkt);
     if (_tables->wasSeen(pkt)) return ACTION_RELEASE;
     _tables->markSeen(pkt);
-    unknown_load += _radio->getEstAirtimeFor(pkt->getRawLength()) / 60000.0f;
     return routeRecvPacket(pkt);
   }
   // no hops left: meant for whoever hears it, so not ours to pass on
   if (pkt->getPathHashCount() == 0 || !self_id.isHashMatch(pkt->path, pkt->getPathHashSize())
     || !allowPacketForward(pkt) || _tables->wasSeen(pkt)) return ACTION_RELEASE;
   _tables->markSeen(pkt);
-  unknown_load += _radio->getEstAirtimeFor(pkt->getRawLength()) / 60000.0f;
   removeSelfFromPath(pkt);
   return ACTION_RETRANSMIT_DELAYED(0, getDirectRetransmitDelay(pkt));
 }

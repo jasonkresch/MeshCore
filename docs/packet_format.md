@@ -149,6 +149,10 @@ header, transport codes, path length and path, so those keep the same layout in 
 checks the region, by the last 8 bytes of the payload. In every newer version those bytes must identify the packet and must
 not be changed by relays.
 
+The header has room for four versions. The last value, `0x03`, should be reserved for a format with a longer version number,
+held in the first byte after the path. Repeaters don't need to read that byte: they relay such packets like any other version
+that they don't know.
+
 ### Payload Versions
 
 | Value  | Version | Description                                      |

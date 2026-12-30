@@ -36,8 +36,6 @@ class Mesh : public Dispatcher {
   RNG* _rng;
   MeshTables* _tables;
 
-  float unknown_load = 0;            // share of the past minute spent on relaying versions that we do not know
-  uint32_t last_unknown = 0;
 
   void removeSelfFromPath(Packet* packet);
   void routeDirectRecvAcks(Packet* packet, uint32_t delay_millis);
