@@ -10,7 +10,7 @@ trap 'rm -f "${out:?}"' EXIT
 include=(-I"$here/../v2_network/host") sources=() link=()
 if [[ $# -gt 0 ]]; then
   lib="$(dirname "$(find "$1" -name AES128.cpp | head -1)")"
-  include=(-I"$lib") sources=("$lib"/{AES128,AESCommon,BlockCipher,CTR,Cipher,Crypto,GF128,HKDF,Hash,SHA256,Curve25519,BigNumberUtil}.cpp)
+  include=(-I"$lib") sources=("$lib"/{AES128,AESCommon,BlockCipher,CTR,Cipher,Crypto,HKDF,Hash,SHA256,Curve25519,BigNumberUtil}.cpp)
   # its random number generator needs hardware.  Only functions that we do not call use it
   link=(-Wl,--unresolved-symbols=ignore-all)
   echo "with the Crypto library"
