@@ -17,7 +17,7 @@
  *  Repeaters with older firmware send no map.  They are listed too, because they must not be forgotten when a relay is left out.
  *
  *  Margins are in dB above the weakest signal that the radio can decode.
- *  See https://github.com/jasonkresch/meshcore-v2-proposal/blob/main/docs/stage-1.md#neighbour-map
+ *  See https://github.com/jasonkresch/meshcore-v2-proposal/blob/main/docs/stage-1.md#neighbor-maps
  */
 class NeighbourMaps {
 public:
