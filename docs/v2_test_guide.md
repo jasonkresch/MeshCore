@@ -197,7 +197,16 @@ A message in a chat that begins with `[Notice from your own radio]` comes from y
 
 ## How it was tested so far
 
-- [`test/v2_network`](../test/v2_network) runs the real message code of this branch, of version 1.19.0, and of version 1.13.0 on one simulated radio network. It covers every combination of old and new firmware, lost frames, restarts at every point of a key renewal, failing or lost storage, changed, forged and repeated frames, repeaters that fail, people who move, repeaters with older firmware that a sender doesn't know about, how senders learn whether native floods get through, floods that are lost at their start, and how far each kind of flood travels on channels that are between 0% and 80% full.
+- [`test/v2_network`](../test/v2_network) runs the real message code of this branch, of version 1.19.0, and of version 1.13.0 on one simulated radio network. It covers:
+  - every combination of old and new firmware,
+  - lost frames, and restarts at every point of a key renewal,
+  - failing or lost storage,
+  - changed, forged and repeated frames,
+  - repeaters that fail, and people who move,
+  - repeaters with older firmware that a sender doesn't know about,
+  - how senders learn whether native floods get through,
+  - floods that are lost at their start, and
+  - how far each kind of flood travels on channels that are between 0% and 80% full.
 - [`test/v2_crypto`](../test/v2_crypto) checks the cryptography against published test vectors.
 - [`test/v2_storage`](../test/v2_storage) cuts the power at every step of saving.
 - [`test/flasher`](../test/flasher) compares the web flasher with Adafruit's own tool.
