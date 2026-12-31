@@ -1,0 +1,30 @@
+{
+ "commit": "72f48b099aa17279827af9cfffcde3d8026838e0",
+ "built": "2026-12-31T03:11:51+00:00",
+ "builds": [
+  {
+   "id": "RAK_4631_companion_radio_ble_v2_test",
+   "role": "companion",
+   "name": "Companion, Bluetooth",
+   "about": "A node of your own, used with the MeshCore app on a phone.",
+   "uf2": "RAK_4631_companion_radio_ble_v2_test-v1.19.0-v2test9-72f48b0.uf2",
+   "sha256": "66d7618421fe831b5bfe0d6a12e53a74efcd089981f597cf086283d0bc9b038b"
+  },
+  {
+   "id": "RAK_4631_repeater_v2_test",
+   "role": "repeater",
+   "name": "Repeater",
+   "about": "Passes messages on for everyone in reach.",
+   "uf2": "RAK_4631_repeater_v2_test-v1.19.0-v2test9-72f48b0.uf2",
+   "sha256": "ced9bc24e924567d2063bfa1da36abaa40a035ecf0930e84734b7fbadedc5d96"
+  },
+  {
+   "id": "RAK_4631_companion_radio_usb_v2_test",
+   "role": "companion",
+   "name": "Companion, USB",
+   "about": "A node of your own, used with a computer over the cable.",
+   "uf2": "RAK_4631_companion_radio_usb_v2_test-v1.19.0-v2test9-72f48b0.uf2",
+   "sha256": "8c50d66e066f1cbf33027430a489b1f39c88bfe3c84d5b845eabdb377486209e"
+  }
+ ]
+}
