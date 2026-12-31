@@ -10,7 +10,7 @@ This branch is an experiment. It is not a MeshCore release. Please don't report 
 
 ## What the prototype adds
 
-The prototype is based on MeshCore 1.19 (the `dev` branch of December 26, 2026). It adds the following:
+The prototype is based on MeshCore 1.19 (the `dev` branch of December 30, 2026). It adds the following:
 
 | Function | Which nodes | What you should notice |
 |---|---|---|
