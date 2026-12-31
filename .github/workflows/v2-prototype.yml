@@ -1,7 +1,8 @@
 name: Version 2 prototype
 
 # Runs the tests, builds the firmware files that docs/v2_test_guide.md is about, and puts them into the branch 'flasher' together with
-# the web page that installs them. GitHub Pages serves that branch.
+# the web page that installs them. Then publishes that branch with GitHub Pages. For this, the repository's Pages source must be
+# "GitHub Actions", and the environment 'github-pages' must allow deployments from the branch v2-prototype.
 
 on:
   push:
@@ -114,3 +115,26 @@ jobs:
           git commit --quiet -m "Version 2 prototype flasher, from ${GITHUB_SHA::8}"
           # only the latest build is kept, so that the branch does not grow
           git push --quiet --force "https://x-access-token:${{ github.token }}@github.com/${{ github.repository }}" flasher
+
+  # A push to the branch 'flasher' with this workflow's token does not start a Pages build by itself, so the branch is deployed here
+  pages:
+    needs: flasher
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      pages: write
+      id-token: write
+    environment:
+      name: github-pages
+      url: ${{ steps.deploy.outputs.page_url }}
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          ref: flasher
+
+      - uses: actions/upload-pages-artifact@v5
+        with:
+          path: .
+
+      - id: deploy
+        uses: actions/deploy-pages@v5
