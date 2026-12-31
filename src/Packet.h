@@ -57,7 +57,7 @@ public:
   uint8_t path[MAX_PATH_SIZE];
   uint8_t payload[MAX_PACKET_PAYLOAD];
   int8_t _snr;
-  uint32_t queued_at;   // (transient, not serialized) millis when enqueued for outbound TX
+  uint32_t queued_at;   // (transient, not serialized) millis when due for outbound TX; planned waits move it later
   uint8_t hash[MAX_HASH_SIZE];
   mutable char hash_hex[MAX_HASH_SIZE * 2 + 1];
   mutable uint8_t hash_path_len;   // path_len the cached hash was computed for (an input for TRACE)

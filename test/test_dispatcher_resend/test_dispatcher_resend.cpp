@@ -735,6 +735,43 @@ TEST_F(DispatcherFixture, SendPathKeepsTheFullNumberWhileTheHopEchoes) {
   EXPECT_EQ(1, pool.getOutboundTotal());
 }
 
+// The age limit of the send queue (MAX_PACKET_QUEUE_AGE_MS) counts from when a packet is due. A
+// delay that was planned when the packet was queued, or a wait for a resend, is not part of it.
+TEST_F(DispatcherFixture, PlannedDelayDoesNotCountTowardsTheAgeLimit) {
+  mesh::Packet* p = pool.allocNew();
+  fillDirectPacket(p, 0);
+  d.sendPacket(p, 0, MAX_PACKET_QUEUE_AGE_MS + 10000);
+  clock.now += MAX_PACKET_QUEUE_AGE_MS + 10000;
+  d.loop();
+  EXPECT_EQ(1, radio.tx_count);
+  EXPECT_EQ(0u, d.getNumExpired());
+}
+
+TEST_F(DispatcherFixture, PacketLateByMoreThanTheAgeLimitIsDropped) {
+  mesh::Packet* p = pool.allocNew();
+  fillDirectPacket(p, 0);
+  d.sendPacket(p, 0, 1000);
+  clock.now += 1000 + MAX_PACKET_QUEUE_AGE_MS + 1;   // the packet could not be sent all this time
+  d.loop();
+  EXPECT_EQ(0, radio.tx_count);
+  EXPECT_EQ(1u, d.getNumExpired());
+  EXPECT_EQ(0, pool.getOutboundTotal());
+}
+
+TEST_F(DispatcherFixture, ResendWindowDoesNotCountTowardsTheAgeLimit) {
+  radio.airtime_ms = 1160;
+  mesh::Packet* p = queuePacket(0, 0, 2, 0);
+  const uint32_t due = p->queued_at;
+  d.loop();                              // sent on time
+  d.loop();                              // completes, queues the resend for now + 3860
+  EXPECT_EQ(due + 3860u, p->queued_at);
+
+  clock.now += 3860 + MAX_PACKET_QUEUE_AGE_MS - 1000;   // late, but by less than the limit
+  d.loop();
+  EXPECT_EQ(2, radio.tx_count);
+  EXPECT_EQ(0u, d.getNumExpired());
+}
+
 int main(int argc, char** argv) {
   ::testing::InitGoogleTest(&argc, argv);
   return RUN_ALL_TESTS();

@@ -17,9 +17,10 @@ namespace mesh {
 #define MIN_TX_BUDGET_RESERVE_MS   100    // min budget (ms) required before allowing next TX
 #define MIN_TX_BUDGET_AIRTIME_DIV  2      // require at least 1/N of estimated airtime as budget before TX
 
-// Drop an outbound packet that has sat in the TX queue longer than this
-// (e.g. due to duty-cycle exhaustion). Delivering a packet minutes/hours
-// after it was queued is harmful: time-sensitive payloads (ACK/REQ/RESPONSE)
+// Drop an outbound packet that is still in the TX queue this long after it
+// was due (e.g. due to duty-cycle exhaustion). A delay that was planned when
+// the packet was queued does not count. Delivering a packet minutes/hours
+// after it was due is harmful: time-sensitive payloads (ACK/REQ/RESPONSE)
 // are useless, and channel messages show up as if the user typed them long
 // ago. Must sit above the worst-case budget-refill wait (~10-20s at 10%).
 #ifndef MAX_PACKET_QUEUE_AGE_MS
@@ -342,11 +343,12 @@ void Dispatcher::processRecvPacket(Packet* pkt) {
     uint8_t priority = (action >> 24) - 1;
     uint32_t _delay = action & 0xFFFFFF;
 
-    pkt->queued_at = _ms->getMillis();
+    unsigned long due = futureMillis(_delay);
+    pkt->queued_at = due;   // the age limit counts from here, see MAX_PACKET_QUEUE_AGE_MS
   #ifdef NEIGHBOUR_MAPS
     pkt->_priority = priority;
   #endif
-    _mgr->queueOutbound(pkt, priority, futureMillis(_delay));
+    _mgr->queueOutbound(pkt, priority, due);
   }
 }
 
@@ -509,6 +511,7 @@ bool Dispatcher::settleBeforeSend(Packet* pending, uint32_t now) {
     uint32_t wait = getSecondWait(pending);
     if (wait == 0) return false;
     _mgr->getNextOutbound(now);
+    pending->queued_at += wait;     // a planned wait: not part of the age, see MAX_PACKET_QUEUE_AGE_MS
     _mgr->queueOutbound(pending, pending->_priority, now + wait);
     return true;
   }
@@ -544,7 +547,7 @@ void Dispatcher::expireAgedOutbound() {
     Packet* pkt = _mgr->getOutboundByIdx(i);
     if (pkt == NULL) continue;
     if ((long)(now - pkt->queued_at) > (long)MAX_PACKET_QUEUE_AGE_MS) {
-      MESH_DEBUG_PRINTLN("%s Dispatcher::expireAgedOutbound(): packet expired in TX queue (age=%lu ms), dropping",
+      MESH_DEBUG_PRINTLN("%s Dispatcher::expireAgedOutbound(): packet expired in TX queue (%lu ms late), dropping",
                          getLogDateTime(), (unsigned long)(now - pkt->queued_at));
       _mgr->removeOutboundByIdx(i);   // remove from queue (returns the packet)
       onPacketExpired(pkt);           // let sub-class clear dedup so a later copy gets another chance
@@ -560,8 +563,9 @@ void Dispatcher::sendPacket(Packet* packet, uint8_t priority, uint32_t delay_mil
     MESH_DEBUG_PRINTLN("%s Dispatcher::sendPacket(): ERROR: invalid packet... path_len=%d, payload_len=%d", getLogDateTime(), (uint32_t) packet->path_len, (uint32_t) packet->payload_len);
     _mgr->free(packet);
   } else {
-    packet->queued_at = _ms->getMillis();
-    _mgr->queueOutbound(packet, priority, futureMillis(delay_millis));
+    unsigned long due = futureMillis(delay_millis);
+    packet->queued_at = due;   // the age limit counts from here, see MAX_PACKET_QUEUE_AGE_MS
+    _mgr->queueOutbound(packet, priority, due);
   }
 }
 
@@ -597,6 +601,7 @@ bool Dispatcher::resendPacket(mesh::Packet *packet) {
     uint32_t wait = packet->_passed_on ? 0 : getFloodResendDelay(packet);
     if (wait == 0) return false;
     packet->sending_attempts++;
+    packet->queued_at += wait;      // a planned wait: not part of the age, see MAX_PACKET_QUEUE_AGE_MS
     _mgr->queueOutbound(packet, isUrgentFlood(packet) ? 1 : 3, futureMillis((int)wait));     // see noteFloodPassedOn()
     return true;
   }
@@ -629,6 +634,7 @@ bool Dispatcher::resendPacket(mesh::Packet *packet) {
     // component. getDirectRetransmitDelay() stays in force for actual relaying (see Mesh.cpp).
     uint32_t packet_airtime_ms = _radio->getEstAirtimeFor(packet->getPathByteLen() + packet->payload_len + 2);
     uint32_t cancel_window = resendWindowFor((uint16_t)packet_airtime_ms, packet->sending_attempts);
+    packet->queued_at += cancel_window;   // a planned wait: not part of the age, see MAX_PACKET_QUEUE_AGE_MS
     _mgr->queueOutbound(packet, 1, futureMillis((int)cancel_window));
     return true;
   }
@@ -639,8 +645,10 @@ bool Dispatcher::resendPacket(mesh::Packet *packet) {
   if (packet->isRouteDirect() && (packet->getPathHashCount() > 1 || is_native) && packet->sending_attempts > 0
       && (packet->_detours < getMaxDetours() || is_native) && (packet->getPayloadType() != PAYLOAD_TYPE_TRACE || is_native)) {
     uint32_t airtime = _radio->getEstAirtimeFor(packet->getPathByteLen() + packet->payload_len + 2);
+    uint32_t wait = resendWindowFor((uint16_t)airtime, packet->sending_attempts);
     packet->_wants_detour = true;
-    _mgr->queueOutbound(packet, 1, futureMillis((int)resendWindowFor((uint16_t)airtime, packet->sending_attempts)));
+    packet->queued_at += wait;      // a planned wait: not part of the age, see MAX_PACKET_QUEUE_AGE_MS
+    _mgr->queueOutbound(packet, 1, futureMillis((int)wait));
     return true;
   }
 
